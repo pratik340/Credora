@@ -10,3 +10,131 @@ body {
   color: #1a1a1a;
   background: #fafafa;
 }
+
+/* Auth forms — shared by the five (auth) pages. Plain CSS, no framework. */
+
+.form-field {
+  margin-bottom: 1rem;
+}
+
+.form-field label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin-bottom: 0.3rem;
+}
+
+.form-field input {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #cccccc;
+  border-radius: 8px;
+  background: #ffffff;
+  color: inherit;
+}
+
+.form-field input:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 1px;
+  border-color: #1a5fb4;
+}
+
+.form-field input[aria-invalid='true'] {
+  border-color: #c01c28;
+}
+
+.field-hint {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+  color: #555555;
+}
+
+.field-error {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+  color: #c01c28;
+}
+
+.alert {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.alert-success {
+  background: #e8f5e9;
+  border: 1px solid #a5d6a7;
+  color: #1b5e20;
+}
+
+.alert-error {
+  background: #fdecea;
+  border: 1px solid #f5c6cb;
+  color: #a4262c;
+}
+
+.alert-info {
+  background: #eef3fb;
+  border: 1px solid #bcd0f0;
+  color: #1a3c6e;
+}
+
+.alt-links {
+  margin: 1rem 0 0;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.alt-links a,
+.links a {
+  color: #1a5fb4;
+}
+
+.links {
+  margin: 1.25rem 0 0;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.hint {
+  margin: 1rem 0 0;
+  font-size: 0.8rem;
+  color: #555555;
+  text-align: center;
+}
+
+button[type='submit'] {
+  width: 100%;
+  padding: 0.7rem 1rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: #1a5fb4;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  margin-top: 0.25rem;
+}
+
+button[type='submit']:hover:enabled {
+  background: #164c90;
+}
+
+button[type='submit']:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 2px;
+}
+
+button[type='submit']:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .alert,
+  .form-field input {
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+}
