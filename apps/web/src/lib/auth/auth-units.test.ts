@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { hashPassword, verifyPassword } from './password';
 import { EMAIL_VERIFY_TTL_MS, PASSWORD_RESET_TTL_MS, generateRawToken, hashToken } from './tokens';
 import { RateLimiter, slidingWindowAllow } from './rate-limit';
-import { isSessionStalePure } from './stale-session';
+import { isSessionStalePure } from './session-version';
 
 describe('tokens', () => {
   it('generates 256-bit URL-safe tokens', () => {
@@ -80,18 +80,25 @@ describe('sliding-window rate limiter', () => {
   });
 });
 
-describe('post-reset session staleness', () => {
-  const resetAt = new Date('2026-12-19T12:00:00Z');
-
-  it('marks sessions issued before the reset as stale', () => {
-    expect(isSessionStalePure(Math.floor(resetAt.getTime() / 1000) - 1, resetAt)).toBe(true);
+describe('post-reset session invalidation (version-based, review fix 4)', () => {
+  it('marks a token carrying the pre-reset version as stale', () => {
+    expect(isSessionStalePure(0, 1)).toBe(true);
   });
 
-  it('keeps sessions issued after the reset', () => {
-    expect(isSessionStalePure(Math.floor(resetAt.getTime() / 1000), resetAt)).toBe(false);
+  it('keeps a token carrying the current version', () => {
+    expect(isSessionStalePure(1, 1)).toBe(false);
   });
 
-  it('never stales when there was no reset', () => {
-    expect(isSessionStalePure(0, null)).toBe(false);
+  it('stales version-less tokens (pre-feature) and deleted users', () => {
+    expect(isSessionStalePure(undefined, 1)).toBe(true);
+    expect(isSessionStalePure(null, 1)).toBe(true);
+    expect(isSessionStalePure(1, null)).toBe(true);
+  });
+
+  it('has no same-second edge: a reset within the same second still invalidates', () => {
+    // The timestamp approach compared floor(resetAt/1000) with the token iat —
+    // a session issued in the same second as the reset survived. Versions are
+    // compared exactly, so the wall clock is irrelevant.
+    expect(isSessionStalePure(0, 1)).toBe(true); // pre-reset version, same-second reset
   });
 });

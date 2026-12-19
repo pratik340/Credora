@@ -32,15 +32,37 @@ export type ServiceError =
 
 type LimitBucket = 'login' | 'register' | 'reset';
 
-function enforce(
-  limiter: RateLimiter,
-  bucket: LimitBucket,
-  key: string,
-): { ok: false; error: ServiceError } | null {
+/** The two rate-limit dimensions every flow enforces (review fix 3). */
+function limitKey(dimension: 'ip' | 'account', value: string): string {
+  return `${dimension}:${value}`;
+}
+
+function enforce(limiter: RateLimiter, bucket: LimitBucket, key: string): { ok: false; error: ServiceError } | null {
   const decision = limiter.hit(bucket, key);
   return decision.allowed
     ? null
     : { ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: decision.retryAfterMs } };
+}
+
+/**
+ * Enforce BOTH per-IP and per-account caps on a flow. Every flow calls this
+ * with both dimensions — no flow is IP-only or account-only. An input that
+ * never parses to an account (e.g. a malformed email) legitimately cannot be
+ * account-keyed; the per-IP cap still applies and no DB write happens.
+ */
+function enforceBoth(
+  limiter: RateLimiter,
+  bucket: LimitBucket,
+  ip: string,
+  account: string | null,
+): { ok: false; error: ServiceError } | null {
+  const ipResult = enforce(limiter, bucket, limitKey('ip', ip));
+  if (ipResult) return ipResult;
+  if (account !== null) {
+    const accountResult = enforce(limiter, bucket, limitKey('account', account));
+    if (accountResult) return accountResult;
+  }
+  return null;
 }
 
 /** Register: create an unverified user, issue a 24h email-verify token, send mail. */
@@ -48,16 +70,13 @@ export async function registerUser(
   raw: { email: string; password: string; ip: string },
   ctx: AuthCtx,
 ): Promise<ServiceResult> {
-  const limited = enforce(ctx.limiter, 'register', raw.ip);
-  if (limited) return limited;
-
-  const parsed = registerSchema.safeParse({
-    email: raw.email,
-    password: raw.password,
-  });
+  const parsed = registerSchema.safeParse({ email: raw.email, password: raw.password });
   if (!parsed.success) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Check the form and try again' } };
   }
+
+  const limited = enforceBoth(ctx.limiter, 'register', raw.ip, parsed.data.email.toLowerCase());
+  if (limited) return limited;
 
   const existing = await ctx.db.findUserByEmail(parsed.data.email);
   if (existing) {
@@ -84,16 +103,17 @@ export async function registerUser(
   return { ok: true };
 }
 
-/** Consume an EMAIL_VERIFY token once, then mark the address verified. */
+/**
+ * Consume an EMAIL_VERIFY token once and mark the address verified — one
+ * database transaction inside the db adapter (review fix 1): if marking
+ * verified fails, the consumption rolls back with it.
+ */
 export async function verifyEmail(rawToken: string, ctx: AuthCtx): Promise<ServiceResult> {
-  const consumed = await ctx.db.consumeToken({
+  const verified = await ctx.db.verifyEmailAtomically({
     tokenHash: hashToken(rawToken),
-    purpose: 'EMAIL_VERIFY',
     now: ctx.now,
   });
-  if (!consumed) return { ok: false, error: { code: 'INVALID_TOKEN' } };
-
-  await ctx.db.markEmailVerified({ userId: consumed.userId, verifiedAt: ctx.now });
+  if (!verified) return { ok: false, error: { code: 'INVALID_TOKEN' } };
   return { ok: true };
 }
 
@@ -105,10 +125,11 @@ export async function requestPasswordReset(
   raw: { email: string; ip: string },
   ctx: AuthCtx,
 ): Promise<ServiceResult> {
-  const limited = enforce(ctx.limiter, 'reset', raw.ip);
+  const parsed = emailSchema.safeParse(raw.email);
+
+  const limited = enforceBoth(ctx.limiter, 'reset', raw.ip, parsed.success ? parsed.data.toLowerCase() : null);
   if (limited) return limited;
 
-  const parsed = emailSchema.safeParse(raw.email);
   if (!parsed.success) return { ok: true }; // same generic response for bad input
 
   const user = await ctx.db.findUserByEmail(parsed.data);
@@ -127,42 +148,32 @@ export async function requestPasswordReset(
 }
 
 /**
- * Reset a password: atomically consume the 1h token once, set the new hash,
- * and invalidate any other outstanding reset tokens for that user. The next
- * JWT-session check (stale-session) invalidates pre-reset sessions.
+ * Reset a password: hash first, then ONE transaction consumes the 1h token,
+ * sets the new hash, bumps the user's sessionVersion (invalidating pre-reset
+ * JWT sessions), and consumes every other outstanding reset token (review
+ * fixes 2 and 4).
  */
 export async function resetPassword(
   raw: { token: string; newPassword: string; ip: string },
   ctx: AuthCtx,
 ): Promise<ServiceResult> {
-  const limited = enforce(ctx.limiter, 'reset', raw.ip);
-  if (limited) return limited;
-
   const parsed = passwordSchema.safeParse(raw.newPassword);
   if (!parsed.success) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Password policy not met' } };
   }
 
   const tokenHash = hashToken(raw.token);
-  const consumed = await ctx.db.consumeToken({
-    tokenHash,
-    purpose: 'PASSWORD_RESET',
-    now: ctx.now,
-  });
-  if (!consumed) return { ok: false, error: { code: 'INVALID_TOKEN' } };
+  // Account-keyed limit for this flow: the token owner's email — the same
+  // account bucket the reset REQUEST consumed, so requests and completions
+  // of one account share one cap. Garbage tokens (no owner) fall back to a
+  // per-token key; the IP dimension still applies to them.
+  const owner = await ctx.db.findTokenOwner(tokenHash);
+  const limited = enforceBoth(ctx.limiter, 'reset', raw.ip, owner?.email ?? `token:${tokenHash}`);
+  if (limited) return limited;
 
   const passwordHash = await hashPassword(parsed.data);
-  await ctx.db.setUserPasswordAndVerify({
-    userId: consumed.userId,
-    passwordHash,
-    verifiedAt: ctx.now,
-  });
-  await ctx.db.invalidateOtherTokens({
-    userId: consumed.userId,
-    purpose: 'PASSWORD_RESET',
-    exceptTokenHash: tokenHash,
-    now: ctx.now,
-  });
+  const reset = await ctx.db.resetPasswordAtomically({ tokenHash, passwordHash, now: ctx.now });
+  if (!reset) return { ok: false, error: { code: 'INVALID_TOKEN' } };
   return { ok: true };
 }
 
@@ -173,14 +184,20 @@ export type AuthorizeFail = { ok: false; error: ServiceError };
 export async function authorizeUser(
   credentials: { email?: string; password?: string },
   ctx: AuthCtx,
+  ip: string,
 ): Promise<AuthorizeOk | AuthorizeFail> {
   if (!credentials.email || !credentials.password) {
     return { ok: false, error: { code: 'INVALID_CREDENTIALS' } };
   }
-  const limited = enforce(ctx.limiter, 'login', credentials.email);
+  const parsed = emailSchema.safeParse(credentials.email);
+  const limited = enforceBoth(
+    ctx.limiter,
+    'login',
+    ip,
+    parsed.success ? parsed.data.toLowerCase() : null,
+  );
   if (limited) return limited;
 
-  const parsed = emailSchema.safeParse(credentials.email);
   const user = parsed.success ? await ctx.db.findUserByEmail(parsed.data) : null;
   if (!user) {
     await fakeVerifyForTiming(); // equalize timing with the found-user path

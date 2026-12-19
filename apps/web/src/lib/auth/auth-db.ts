@@ -21,37 +21,33 @@ export interface AuthDb {
     expiresAt: Date;
   }): Promise<void>;
 
+  /** Owner of a token row by hash, or null. Read-only — used for rate-limit keying. */
+  findTokenOwner(tokenHash: string): Promise<{ userId: string; email: string } | null>;
+
   /**
-   * Atomic single-use consumption (blueprint rev 3): the equivalent of
-   * UPDATE ... SET consumedAt = now WHERE tokenHash = ? AND purpose = ?
-   *   AND consumedAt IS NULL AND expiresAt > now
-   * with a rowcount check — a second use of the same token fails atomically.
-   * Returns the consumed token, or null when zero rows matched.
+   * Atomic email verification (review fix 1): consume the EMAIL_VERIFY token
+   * AND mark the user's email verified in ONE transaction — both apply or
+   * neither does. Returns the userId, or null when the token is unknown,
+   * expired, or already consumed (zero rows matched).
    */
-  consumeToken(input: {
+  verifyEmailAtomically(input: { tokenHash: string; now: Date }): Promise<{ userId: string } | null>;
+
+  /**
+   * Atomic password reset (review fix 2): consume the PASSWORD_RESET token,
+   * set the new password hash, bump the user's sessionVersion (invalidating
+   * pre-reset JWT sessions — review fix 4), and consume every other
+   * outstanding PASSWORD_RESET token for that user — all in ONE transaction.
+   * Returns the userId, or null when the token is unknown, expired, or
+   * already consumed.
+   */
+  resetPasswordAtomically(input: {
     tokenHash: string;
-    purpose: AuthTokenPurpose;
-    now: Date;
-  }): Promise<{ id: string; userId: string } | null>;
-
-  /** Invalidate any other unconsumed tokens of the same purpose for the user. */
-  invalidateOtherTokens(input: {
-    userId: string;
-    purpose: AuthTokenPurpose;
-    exceptTokenHash: string;
-    now: Date;
-  }): Promise<void>;
-
-  setUserPasswordAndVerify(input: {
-    userId: string;
     passwordHash: string;
-    verifiedAt: Date;
-  }): Promise<void>;
+    now: Date;
+  }): Promise<{ userId: string } | null>;
 
-  markEmailVerified(input: { userId: string; verifiedAt: Date }): Promise<void>;
-
-  /** Latest consumed PASSWORD_RESET token time, for JWT-session staleness. */
-  lastPasswordResetAt(userId: string): Promise<Date | null>;
+  /** Current session version for the user, or null if the user is gone. */
+  getSessionVersion(userId: string): Promise<number | null>;
 }
 
 export class PrismaAuthDb implements AuthDb {
@@ -86,65 +82,85 @@ export class PrismaAuthDb implements AuthDb {
     await this.prisma.authToken.create({ data: input });
   }
 
-  async consumeToken(input: { tokenHash: string; purpose: AuthTokenPurpose; now: Date }) {
-    const rows = await this.prisma.authToken.updateMany({
-      where: {
-        tokenHash: input.tokenHash,
-        purpose: input.purpose,
-        consumedAt: null,
-        expiresAt: { gt: input.now },
-      },
-      data: { consumedAt: input.now },
-    });
-    if (rows.count === 0) return null; // rowcount check — second use fails atomically
+  async findTokenOwner(tokenHash: string) {
     const token = await this.prisma.authToken.findUnique({
-      where: { tokenHash: input.tokenHash },
-      select: { id: true, userId: true },
+      where: { tokenHash },
+      select: { userId: true, user: { select: { email: true } } },
     });
-    return token;
+    return token ? { userId: token.userId, email: token.user.email } : null;
   }
 
-  async invalidateOtherTokens(input: {
-    userId: string;
-    purpose: AuthTokenPurpose;
-    exceptTokenHash: string;
-    now: Date;
-  }): Promise<void> {
-    await this.prisma.authToken.updateMany({
-      where: {
-        userId: input.userId,
-        purpose: input.purpose,
-        consumedAt: null,
-        tokenHash: { not: input.exceptTokenHash },
-      },
-      data: { consumedAt: input.now },
-    });
-  }
-
-  async setUserPasswordAndVerify(input: {
-    userId: string;
-    passwordHash: string;
-    verifiedAt: Date;
-  }): Promise<void> {
-    await this.prisma.user.update({
-      where: { id: input.userId },
-      data: { passwordHash: input.passwordHash, emailVerifiedAt: input.verifiedAt },
-    });
-  }
-
-  async markEmailVerified(input: { userId: string; verifiedAt: Date }): Promise<void> {
-    await this.prisma.user.update({
-      where: { id: input.userId },
-      data: { emailVerifiedAt: input.verifiedAt },
+  async verifyEmailAtomically(input: { tokenHash: string; now: Date }) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.authToken.updateMany({
+        where: {
+          tokenHash: input.tokenHash,
+          purpose: 'EMAIL_VERIFY',
+          consumedAt: null,
+          expiresAt: { gt: input.now },
+        },
+        data: { consumedAt: input.now },
+      });
+      if (rows.count === 0) return null; // rowcount check — second use fails atomically
+      const token = await tx.authToken.findUnique({
+        where: { tokenHash: input.tokenHash },
+        select: { userId: true },
+      });
+      if (!token) return null;
+      // Same transaction: if this fails, the consumption above rolls back too.
+      await tx.user.update({
+        where: { id: token.userId },
+        data: { emailVerifiedAt: input.now },
+      });
+      return { userId: token.userId };
     });
   }
 
-  async lastPasswordResetAt(userId: string): Promise<Date | null> {
-    const latest = await this.prisma.authToken.findFirst({
-      where: { userId, purpose: 'PASSWORD_RESET', consumedAt: { not: null } },
-      orderBy: { consumedAt: 'desc' },
-      select: { consumedAt: true },
+  async resetPasswordAtomically(input: { tokenHash: string; passwordHash: string; now: Date }) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.authToken.updateMany({
+        where: {
+          tokenHash: input.tokenHash,
+          purpose: 'PASSWORD_RESET',
+          consumedAt: null,
+          expiresAt: { gt: input.now },
+        },
+        data: { consumedAt: input.now },
+      });
+      if (rows.count === 0) return null; // rowcount check — second use fails atomically
+      const token = await tx.authToken.findUnique({
+        where: { tokenHash: input.tokenHash },
+        select: { userId: true },
+      });
+      if (!token) return null;
+      // One transaction: new hash + session bump + invalidation of every other
+      // outstanding reset token — all of it, or none of it.
+      await tx.user.update({
+        where: { id: token.userId },
+        data: {
+          passwordHash: input.passwordHash,
+          emailVerifiedAt: input.now, // a successful reset proves email ownership
+          sessionVersion: { increment: 1 },
+        },
+      });
+      await tx.authToken.updateMany({
+        where: {
+          userId: token.userId,
+          purpose: 'PASSWORD_RESET',
+          consumedAt: null,
+          tokenHash: { not: input.tokenHash },
+        },
+        data: { consumedAt: input.now },
+      });
+      return { userId: token.userId };
     });
-    return latest?.consumedAt ?? null;
+  }
+
+  async getSessionVersion(userId: string): Promise<number | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { sessionVersion: true },
+    });
+    return user?.sessionVersion ?? null;
   }
 }

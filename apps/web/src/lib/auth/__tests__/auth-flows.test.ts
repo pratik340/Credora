@@ -64,20 +64,20 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
     expect((await db.findUserByEmail(EMAIL))?.emailVerifiedAt).not.toBeNull();
 
     // Unverified login was blocked before verification — verified login works.
-    const login = await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx);
+    const login = await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx, '2.2.2.2');
     expect(login.ok).toBe(true);
   });
 
   it('rejects login before email verification', async () => {
     const { ctx } = makeCtx();
     await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
-    const login = await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx);
+    const login = await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx, '2.2.2.2');
     expect(login).toEqual({ ok: false, error: { code: 'UNVERIFIED_EMAIL' } });
   });
 
   it('gives the same INVALID_CREDENTIALS for unknown email and wrong password', async () => {
     const { ctx } = makeCtx();
-    const unknown = await authorizeUser({ email: 'ghost@credora.example', password: PASSWORD }, ctx);
+    const unknown = await authorizeUser({ email: 'ghost@credora.example', password: PASSWORD }, ctx, '2.2.2.2');
     expect(unknown).toEqual({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
   });
 
@@ -99,11 +99,11 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
     const result = await resetPassword({ token: resetToken, newPassword: NEW, ip: '9.9.9.9' }, ctx);
     expect(result).toEqual({ ok: true });
 
-    expect(await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx)).toEqual({
+    expect(await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx, '2.2.2.2')).toEqual({
       ok: false,
       error: { code: 'INVALID_CREDENTIALS' },
     });
-    expect((await authorizeUser({ email: EMAIL, password: NEW }, ctx)).ok).toBe(true);
+    expect((await authorizeUser({ email: EMAIL, password: NEW }, ctx, '2.2.2.2')).ok).toBe(true);
     expect(db.tokens.length).toBeGreaterThan(0);
   });
 
@@ -187,7 +187,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
     const { ctx } = makeCtx();
     let last;
     for (let i = 0; i < 6; i += 1) {
-      last = await authorizeUser({ email: EMAIL, password: 'totally wrong 1' }, ctx);
+      last = await authorizeUser({ email: EMAIL, password: 'totally wrong 1' }, ctx, '3.3.3.3');
     }
     expect(last?.ok).toBe(false);
     expect(last?.ok === false && last.error.code).toBe('RATE_LIMITED');

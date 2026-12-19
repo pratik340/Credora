@@ -18,6 +18,7 @@ model User {
   email     String   @unique // primary identity — email-first auth
   passwordHash String // argon2id hash, set at registration
   emailVerifiedAt DateTime? // set when an EMAIL_VERIFY token is consumed
+  sessionVersion Int @default(0) // bumped on password reset — JWT sessions carrying an older version are invalid
   createdAt DateTime @default(now())
 
   profiles  CreditProfile[]
