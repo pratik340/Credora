@@ -8,6 +8,10 @@ import { Alert, SubmitButton } from './SubmitButton';
 import { requestPasswordResetAction } from '@/actions/auth';
 import { emailSchema } from '@/schemas/auth';
 
+/** Shown when the request itself throws (network failure, server crash). */
+const NETWORK_ERROR_MESSAGE =
+  'Something went wrong while sending your request. Please try again in a little while.';
+
 export interface ForgotPasswordPanelProps {
   /** Injected in tests; defaults to the real server action. */
   onRequestReset?: (input: { email: string }) => Promise<
@@ -40,6 +44,11 @@ export function ForgotPasswordPanel({ onRequestReset }: ForgotPasswordPanelProps
     setIsPending(true);
     try {
       setOutcome(await requestReset({ email: parsed.data }));
+    } catch {
+      // Rejected action (network failure, server error): show a safe generic
+      // message — never the raw error, which could leak account existence or
+      // server details.
+      setOutcome({ ok: false, error: NETWORK_ERROR_MESSAGE });
     } finally {
       setIsPending(false);
     }

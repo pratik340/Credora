@@ -4,6 +4,14 @@ import '@testing-library/jest-dom/vitest';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VerifyEmailPanel } from '@/components/auth/VerifyEmailPanel';
+import VerifyEmailPage from '@/app/(auth)/verify-email/page';
+
+/**
+ * Module-level mock for the server action, so page-level tests can assert
+ * the render itself never consumes the token (vi.mock factories are hoisted).
+ */
+const mockVerifyAction = vi.hoisted(() => vi.fn());
+vi.mock('@/actions/auth', () => ({ verifyEmailAction: mockVerifyAction }));
 
 /**
  * Confirmation-gate contract (task security requirement 1): rendering with a
@@ -60,5 +68,40 @@ describe('verify-email confirmation gate', () => {
 
     expect(screen.getByText(/missing its verification code/i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /verify my email/i })).toBeNull();
+  });
+});
+
+describe('verify-email page (server searchParams)', () => {
+  it('renders the confirmation gate for a token in the search params without consuming it', () => {
+    mockVerifyAction.mockResolvedValue({ ok: true, message: 'Email verified.' });
+    render(<VerifyEmailPage searchParams={{ token: 'tok_abcdefabcdefabcdef' }} />);
+
+    expect(mockVerifyAction).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /verify my email/i })).toBeTruthy();
+  });
+
+  it('renders the recovery state when the token is missing (empty or array-valued)', () => {
+    const { container: empty } = render(<VerifyEmailPage searchParams={{}} />);
+    expect(empty.textContent).toMatch(/missing its verification code/i);
+
+    cleanup();
+
+    const { container: arrayToken } = render(
+      <VerifyEmailPage searchParams={{ token: ['tok_a', 'tok_b'] }} />,
+    );
+    expect(arrayToken.textContent).toMatch(/missing its verification code/i);
+  });
+
+  it('renders identically to the panel for the same token (server/client consistency)', () => {
+    const { container: fromPage, unmount: unmountPage } = render(
+      <VerifyEmailPage searchParams={{ token: 'tok_abcdefabcdefabcdef' }} />,
+    );
+    const pageHtml = fromPage.innerHTML; // capture BEFORE unmount empties the container
+    unmountPage();
+    const { container: fromPanel } = render(
+      <VerifyEmailPanel token="tok_abcdefabcdefabcdef" />,
+    );
+
+    expect(pageHtml).toBe(fromPanel.innerHTML);
   });
 });

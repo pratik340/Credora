@@ -154,6 +154,21 @@ describe('forgot-password panel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/valid email/i);
     expect(mockedRequestReset).not.toHaveBeenCalled();
   });
+
+  it('shows a safe generic error and restores pending state when the action throws', async () => {
+    mockedRequestReset.mockRejectedValue(new Error('read ECONNREFUSED 10.0.0.1:5432 — secret server details'));
+    const user = userEvent.setup();
+    render(<ForgotPasswordPanel />);
+    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
+    await user.click(screen.getByRole('button', { name: /send reset link/i }));
+
+    const alert = await screen.findByRole('alert');
+    // Safe generic message only — no leaked host, port, or error internals.
+    expect(alert).toHaveTextContent(/something went wrong/i);
+    expect(alert).not.toHaveTextContent(/ECONNREFUSED|10\.0\.0\.1|5432/i);
+    // The pending state was restored: the submit button is enabled again.
+    expect(screen.getByRole('button', { name: /send reset link/i })).toBeEnabled();
+  });
 });
 
 describe('reset-password panel', () => {
