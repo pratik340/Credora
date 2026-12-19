@@ -2,6 +2,7 @@
 
 import { defaultAuthCtx } from '@/lib/auth/context';
 import { registerUser, requestPasswordReset, resetPassword, verifyEmail } from '@/lib/auth/service';
+import { resolveClientIp } from '@/lib/auth/client-ip';
 import { rawTokenSchema } from '@/schemas/auth';
 import { headers } from 'next/headers';
 
@@ -15,9 +16,9 @@ type ActionResult =
   | { ok: false; error: string; retryAfterMs?: number };
 
 async function clientIp(): Promise<string> {
-  const hdrs = await headers();
-  const forwarded = hdrs.get('x-forwarded-for');
-  return forwarded?.split(',')[0]?.trim() ?? hdrs.get('x-real-ip') ?? 'unknown';
+  // Shared trusted-client-IP resolver (review fix 2) — same code path as the
+  // NextAuth authorize() hook, one documented proxy contract (client-ip.ts).
+  return resolveClientIp(await headers());
 }
 
 function errorText(code: string): string {

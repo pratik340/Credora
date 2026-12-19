@@ -51,7 +51,17 @@ export interface AuthDb {
 }
 
 export class PrismaAuthDb implements AuthDb {
-  constructor(private readonly prisma: PrismaClient) {}
+  /**
+   * Test-only failure seam (PostgreSQL integration tests): when set to
+   * 'beforeUserUpdate', the next atomic operation throws INSIDE the
+   * transaction — after the token consumption, before the user update —
+   * proving the rollback on a real database. Production code never passes
+   * this; the default null keeps every transaction intact.
+   */
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly testFailInTx: 'beforeUserUpdate' | null = null,
+  ) {}
 
   async findUserByEmail(email: string) {
     return this.prisma.user.findUnique({
@@ -107,6 +117,9 @@ export class PrismaAuthDb implements AuthDb {
         select: { userId: true },
       });
       if (!token) return null;
+      if (this.testFailInTx === 'beforeUserUpdate') {
+        throw new Error('injected mid-transaction failure (test seam)');
+      }
       // Same transaction: if this fails, the consumption above rolls back too.
       await tx.user.update({
         where: { id: token.userId },
@@ -133,6 +146,9 @@ export class PrismaAuthDb implements AuthDb {
         select: { userId: true },
       });
       if (!token) return null;
+      if (this.testFailInTx === 'beforeUserUpdate') {
+        throw new Error('injected mid-transaction failure (test seam)');
+      }
       // One transaction: new hash + session bump + invalidation of every other
       // outstanding reset token — all of it, or none of it.
       await tx.user.update({

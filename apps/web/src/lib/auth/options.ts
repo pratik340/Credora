@@ -3,6 +3,7 @@ import Credentials from 'next-auth/providers/credentials';
 import { authorizeUser } from './service';
 import { defaultAuthCtx } from './context';
 import { isSessionStale } from './session-version';
+import { resolveClientIp } from './client-ip';
 
 /**
  * NextAuth is used ONLY for session management and the authorize() hook —
@@ -10,13 +11,11 @@ import { isSessionStale } from './session-version';
  * server actions (blueprint rev 3 auth contract).
  */
 
-/** Best-effort client IP from proxy headers, mirroring actions/auth.ts. */
+/** Shared trusted-client-IP resolver (review fix 2) — contract in client-ip.ts. */
 function requestIp(req: unknown): string {
   // next-auth v4 hands the authorize hook a request-like object whose header
   // shape varies by runtime — read it defensively.
-  const headers = new Headers((req as { headers?: HeadersInit } | undefined)?.headers ?? {});
-  const forwarded = headers.get('x-forwarded-for');
-  return forwarded?.split(',')[0]?.trim() ?? headers.get('x-real-ip') ?? 'unknown';
+  return resolveClientIp(new Headers((req as { headers?: HeadersInit } | undefined)?.headers ?? {}));
 }
 
 export const authOptions: NextAuthOptions = {

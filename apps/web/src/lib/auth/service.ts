@@ -186,19 +186,24 @@ export async function authorizeUser(
   ctx: AuthCtx,
   ip: string,
 ): Promise<AuthorizeOk | AuthorizeFail> {
-  if (!credentials.email || !credentials.password) {
-    return { ok: false, error: { code: 'INVALID_CREDENTIALS' } };
-  }
-  const parsed = emailSchema.safeParse(credentials.email);
+  // Every attempt consumes the per-IP bucket BEFORE any early return —
+  // including attempts with missing or malformed credentials, which must not
+  // bypass limiting (Pavan re-review fix 1). The per-account bucket applies
+  // whenever a valid normalized email is available.
+  const parsedEmail = credentials.email ? emailSchema.safeParse(credentials.email) : null;
   const limited = enforceBoth(
     ctx.limiter,
     'login',
     ip,
-    parsed.success ? parsed.data.toLowerCase() : null,
+    parsedEmail?.success ? parsedEmail.data.toLowerCase() : null,
   );
   if (limited) return limited;
 
-  const user = parsed.success ? await ctx.db.findUserByEmail(parsed.data) : null;
+  if (!credentials.email || !credentials.password) {
+    return { ok: false, error: { code: 'INVALID_CREDENTIALS' } };
+  }
+  const parsed = parsedEmail; // already computed above
+  const user = parsed?.success ? await ctx.db.findUserByEmail(parsed.data) : null;
   if (!user) {
     await fakeVerifyForTiming(); // equalize timing with the found-user path
     return { ok: false, error: { code: 'INVALID_CREDENTIALS' } };

@@ -1,0 +1,146 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { PrismaClient } from '@prisma/client';
+import { PrismaAuthDb } from '../auth-db';
+import { generateRawToken, hashToken } from '../tokens';
+
+/**
+ * PostgreSQL integration tests (Pavan re-review fix 3). The in-memory fake
+ * cannot prove real transaction semantics; these run the REAL PrismaAuthDb
+ * against a real PostgreSQL database and are skipped unless
+ * TEST_DATABASE_URL is set — the plain unit suite never touches a database.
+ *
+ * Covered here, per the review request:
+ * - concurrent consumption of one verification token yields exactly one success
+ * - concurrent consumption of one reset token yields exactly one success
+ * - a failure after token consumption but before the user update rolls back
+ *   the entire transaction
+ * - after the rollback the token remains usable and user state is unchanged
+ */
+
+const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
+const database = TEST_DATABASE_URL ? describe : describe.skip;
+
+// Construct without connecting; when TEST_DATABASE_URL is absent the suite is
+// skipped and the client never touches a database.
+const prisma = new PrismaClient(
+  TEST_DATABASE_URL ? { datasources: { db: { url: TEST_DATABASE_URL } } } : {},
+);
+
+database('PostgreSQL integration — atomic auth transactions', () => {
+  const now = new Date('2026-12-19T10:00:00Z');
+  const expires = new Date(now.getTime() + 60 * 60_000);
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  beforeEach(async () => {
+    // Child-first cleanup between tests.
+    await prisma.authToken.deleteMany({});
+    await prisma.user.deleteMany({});
+  });
+
+  async function createUser(email: string, passwordHash = 'seed-hash') {
+    return prisma.user.create({ data: { email, passwordHash }, select: { id: true, email: true } });
+  }
+
+  async function createToken(userId: string, purpose: 'EMAIL_VERIFY' | 'PASSWORD_RESET') {
+    const raw = generateRawToken();
+    const tokenHash = hashToken(raw);
+    await prisma.authToken.create({
+      data: { userId, tokenHash, purpose, expiresAt: expires },
+    });
+    return { raw, tokenHash };
+  }
+
+  it('concurrent consumption of one verification token yields exactly one success', async () => {
+    const user = await createUser('race-verify@credora-test.example');
+    const { tokenHash } = await createToken(user.id, 'EMAIL_VERIFY');
+    const db = new PrismaAuthDb(prisma);
+
+    const [a, b] = await Promise.all([
+      db.verifyEmailAtomically({ tokenHash, now }),
+      db.verifyEmailAtomically({ tokenHash, now }),
+    ]);
+
+    const winners = [a, b].filter((result) => result !== null);
+    expect(winners).toHaveLength(1); // exactly one transaction won
+    const row = await prisma.authToken.findUnique({ where: { tokenHash } });
+    expect(row?.consumedAt).not.toBeNull(); // consumed exactly once
+    const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
+    expect(refreshed?.emailVerifiedAt).not.toBeNull();
+  });
+
+  it('concurrent consumption of one reset token yields exactly one success', async () => {
+    const user = await createUser('race-reset@credora-test.example');
+    const { tokenHash } = await createToken(user.id, 'PASSWORD_RESET');
+    const db = new PrismaAuthDb(prisma);
+
+    const [a, b] = await Promise.all([
+      db.resetPasswordAtomically({ tokenHash, passwordHash: 'winner-hash', now }),
+      db.resetPasswordAtomically({ tokenHash, passwordHash: 'loser-hash', now }),
+    ]);
+
+    const winners = [a, b].filter((result) => result !== null);
+    expect(winners).toHaveLength(1); // exactly one transaction won
+    const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
+    expect(refreshed?.passwordHash).toBe('winner-hash'); // the winner's write only
+    expect(refreshed?.sessionVersion).toBe(1); // bumped exactly once
+  });
+
+  it('a failure after token consumption but before the user update rolls back the ENTIRE verification transaction', async () => {
+    const user = await createUser('rollback-verify@credora-test.example');
+    const { tokenHash } = await createToken(user.id, 'EMAIL_VERIFY');
+    const failing = new PrismaAuthDb(prisma, 'beforeUserUpdate'); // test seam
+
+    await expect(
+      failing.verifyEmailAtomically({ tokenHash, now }),
+    ).rejects.toThrow('injected mid-transaction failure');
+
+    // The consumption rolled back WITH the failed transaction...
+    const row = await prisma.authToken.findUnique({ where: { tokenHash } });
+    expect(row?.consumedAt).toBeNull();
+    // ...and user state is unchanged.
+    const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
+    expect(refreshed?.emailVerifiedAt).toBeNull();
+
+    // After the rollback the token remains fully usable.
+    const retry = await new PrismaAuthDb(prisma).verifyEmailAtomically({ tokenHash, now });
+    expect(retry).toEqual({ userId: user.id });
+    const consumed = await prisma.authToken.findUnique({ where: { tokenHash } });
+    expect(consumed?.consumedAt).not.toBeNull();
+  });
+
+  it('a failure after token consumption but before the user update rolls back the ENTIRE reset transaction', async () => {
+    const user = await createUser('rollback-reset@credora-test.example', 'original-hash');
+    const { tokenHash, raw } = await createToken(user.id, 'PASSWORD_RESET');
+    const sibling = await createToken(user.id, 'PASSWORD_RESET'); // another outstanding token
+    const failing = new PrismaAuthDb(prisma, 'beforeUserUpdate'); // test seam
+
+    await expect(
+      failing.resetPasswordAtomically({ tokenHash, passwordHash: 'never-applied', now }),
+    ).rejects.toThrow('injected mid-transaction failure');
+
+    // NOTHING applied: token unconsumed, sibling unconsumed, hash and
+    // session version untouched.
+    const tokenRow = await prisma.authToken.findUnique({ where: { tokenHash } });
+    expect(tokenRow?.consumedAt).toBeNull();
+    const siblingRow = await prisma.authToken.findUnique({ where: { tokenHash: sibling.tokenHash } });
+    expect(siblingRow?.consumedAt).toBeNull();
+    const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
+    expect(refreshed?.passwordHash).toBe('original-hash');
+    expect(refreshed?.sessionVersion).toBe(0);
+
+    // After the rollback the token remains fully usable, and the successful
+    // reset invalidates the sibling in the same pass.
+    const retry = await new PrismaAuthDb(prisma).resetPasswordAtomically({
+      tokenHash,
+      passwordHash: 'now-applied',
+      now,
+    });
+    expect(retry).toEqual({ userId: user.id });
+    const afterSibling = await prisma.authToken.findUnique({ where: { tokenHash: sibling.tokenHash } });
+    expect(afterSibling?.consumedAt).not.toBeNull();
+    expect(hashToken(raw)).toBe(tokenHash); // sanity: the retried token is the same one
+  });
+});

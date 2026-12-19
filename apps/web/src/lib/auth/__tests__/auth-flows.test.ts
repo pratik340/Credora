@@ -193,6 +193,41 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
     expect(last?.ok === false && last.error.code).toBe('RATE_LIMITED');
   });
 
+  it('rate-limits login even when credentials are MISSING on every attempt (no bypass)', async () => {
+    const { ctx } = makeCtx();
+    for (let i = 0; i < 5; i += 1) {
+      const r = await authorizeUser({ email: EMAIL, password: undefined }, ctx, '4.4.4.4');
+      expect(r).toEqual({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
+    }
+    const sixth = await authorizeUser({ email: EMAIL, password: undefined }, ctx, '4.4.4.4');
+    expect(sixth?.ok === false && sixth.error.code).toBe('RATE_LIMITED');
+    // ANY login from the same IP is now blocked — the flood was counted.
+    const validFromSameIp = await authorizeUser({ email: EMAIL, password: 'irrelevant 1' }, ctx, '4.4.4.4');
+    expect(validFromSameIp.ok === false && validFromSameIp.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('rate-limits login with a MALFORMED email (per-IP bucket consumed, no account key)', async () => {
+    const { ctx } = makeCtx();
+    for (let i = 0; i < 5; i += 1) {
+      const r = await authorizeUser({ email: 'not-an-email', password: 'whatever 1' }, ctx, '5.5.5.5');
+      expect(r).toEqual({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
+    }
+    const sixth = await authorizeUser({ email: 'not-an-email', password: 'whatever 1' }, ctx, '5.5.5.5');
+    expect(sixth?.ok === false && sixth.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('counts missing-credential attempts toward the per-ACCOUNT bucket when a valid email is present', async () => {
+    const { ctx } = makeCtx();
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    // Five attempts from five DIFFERENT IPs: only the account dimension fills.
+    for (let i = 0; i < 5; i += 1) {
+      const r = await authorizeUser({ email: EMAIL, password: undefined }, ctx, `10.20.0.${i}`);
+      expect(r).toEqual({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
+    }
+    const sixth = await authorizeUser({ email: EMAIL, password: undefined }, ctx, '10.20.0.99');
+    expect(sixth?.ok === false && sixth.error.code).toBe('RATE_LIMITED');
+  });
+
   it('rate-limits registration from one IP', async () => {
     const { ctx } = makeCtx();
     const results = [];
