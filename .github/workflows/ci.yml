@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prisma generate
+        run: npx prisma generate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          # Build-time placeholder — real deployments use a managed Postgres.
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          NEXTAUTH_URL: http://localhost:3000
+          NEXTAUTH_SECRET: build-time-placeholder-secret
+
+  # P0 acceptance: the schema migrates cleanly on a fresh database.
+  migrate-fresh-db:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: credora
+          POSTGRES_PASSWORD: credora
+          POSTGRES_DB: credora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U credora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://credora:credora@localhost:5432/credora
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Migrate on a fresh database
+        run: npx prisma migrate deploy
+
+      - name: Seed (DEMO data only)
+        run: npx tsx prisma/seed.ts
