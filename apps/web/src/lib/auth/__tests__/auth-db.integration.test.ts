@@ -80,14 +80,18 @@ database('PostgreSQL integration — atomic auth transactions', () => {
     const db = new PrismaAuthDb(prisma);
 
     const [a, b] = await Promise.all([
-      db.resetPasswordAtomically({ tokenHash, passwordHash: 'winner-hash', now }),
-      db.resetPasswordAtomically({ tokenHash, passwordHash: 'loser-hash', now }),
+      db.resetPasswordAtomically({ tokenHash, passwordHash: 'hash-from-a', now }),
+      db.resetPasswordAtomically({ tokenHash, passwordHash: 'hash-from-b', now }),
     ]);
 
+    // Exactly one of the two racing transactions wins — and PostgreSQL may
+    // legitimately let EITHER win, so the expected hash is DERIVED from the
+    // winning result rather than pinned to one call.
     const winners = [a, b].filter((result) => result !== null);
     expect(winners).toHaveLength(1); // exactly one transaction won
+    const winningHash = a !== null ? 'hash-from-a' : 'hash-from-b';
     const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
-    expect(refreshed?.passwordHash).toBe('winner-hash'); // the winner's write only
+    expect(refreshed?.passwordHash).toBe(winningHash); // the winner's write only
     expect(refreshed?.sessionVersion).toBe(1); // bumped exactly once
   });
 
