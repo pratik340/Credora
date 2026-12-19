@@ -1,0 +1,239 @@
+// Credora MVP — Prisma schema (blueprint rev 3, approved).
+// All money is BigInt paise (₹1 = 100 paise). Never floats.
+// `source` on CreditProfile is the demo/real firewall: DEMO profiles render
+// the simulation banner everywhere; the seeder may only create DEMO profiles.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  phone     String? // optional secondary contact; no OTP auth in MVP
+  email     String   @unique // primary identity — email-first auth
+  passwordHash String // argon2id hash, set at registration
+  emailVerifiedAt DateTime? // set when an EMAIL_VERIFY token is consumed
+  sessionVersion Int @default(0) // bumped on password reset — JWT sessions carrying an older version are invalid
+  createdAt DateTime @default(now())
+
+  profiles  CreditProfile[]
+  consents  ConsentRecord[]
+  tokens    AuthToken[]
+
+  @@index([email])
+}
+
+// Application-owned email tokens (blueprint rev 3): the raw token NEVER
+// touches the database — only its SHA-256 hash does. Single-use, expiring.
+model AuthToken {
+  id         String           @id @default(cuid())
+  userId     String
+  user       User             @relation(fields: [userId], references: [id])
+  tokenHash  String           @unique // SHA-256 hex of the raw token
+  purpose    AuthTokenPurpose // EMAIL_VERIFY | PASSWORD_RESET
+  expiresAt  DateTime // verify: 24h · reset: 1h
+  consumedAt DateTime? // single-use: consumed in the same tx that validates
+  createdAt  DateTime         @default(now())
+
+  @@index([userId, purpose])
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+model CreditProfile {
+  id                 String        @id @default(cuid())
+  userId             String
+  user               User          @relation(fields: [userId], references: [id])
+  source             ProfileSource // USER_ENTERED | DEMO — the demo/real firewall
+  isCurrent          Boolean       @default(true) // one live profile per user
+  score              Int? // 300..900, null = new-to-credit
+  scoreBand          ScoreBand? // EXCELLENT|GOOD|FAIR|POOR|BAD (no score => null)
+  isThinFile         Boolean       @default(false) // < 6 months credit history
+  monthlyIncomePaise BigInt?
+
+  createdAt   DateTime         @default(now())
+  accounts    Account[]
+  enquiries   Enquiry[]
+  snapshots   ProfileSnapshot[]
+  actionPlans ActionPlan[]
+  reportChecks ReportCheck[]
+
+  @@index([userId, isCurrent])
+}
+
+enum ProfileSource {
+  USER_ENTERED
+  DEMO
+}
+
+enum ScoreBand {
+  BAD
+  POOR
+  FAIR
+  GOOD
+  EXCELLENT
+}
+
+model Account {
+  id                 String        @id @default(cuid())
+  profileId          String
+  profile            CreditProfile @relation(fields: [profileId], references: [id])
+  type               AccountType // CREDIT_CARD | PERSONAL_LOAN | HOME_LOAN | AUTO_LOAN | CONSUMER_EMI | BNPL
+  lender             String? // display name only, not stored KYC data
+  creditLimitPaise   BigInt? // null for term loans (no limit)
+  currentBalancePaise BigInt
+  openedOn           DateTime?
+  tenureMonths       Int? // EMI loans
+  monthlyEmiPaise    BigInt?
+  status             AccountStatus // ACTIVE | CLOSED | WRITTEN_OFF | SETTLED
+
+  payments Payment[]
+
+  @@index([profileId])
+}
+
+enum AccountType {
+  CREDIT_CARD
+  PERSONAL_LOAN
+  HOME_LOAN
+  AUTO_LOAN
+  CONSUMER_EMI
+  BNPL
+}
+
+enum AccountStatus {
+  ACTIVE
+  CLOSED
+  WRITTEN_OFF
+  SETTLED
+}
+
+model Payment {
+  id         String        @id @default(cuid())
+  accountId  String
+  account    Account       @relation(fields: [accountId], references: [id])
+  dueOn      DateTime
+  status     PaymentStatus // ON_TIME | LATE_30 | LATE_60 | LATE_90_PLUS | MISSED
+  daysLate   Int           @default(0)
+  amountPaise BigInt?
+  reportedOn DateTime?
+
+  @@index([accountId, dueOn])
+}
+
+enum PaymentStatus {
+  ON_TIME
+  LATE_30
+  LATE_60
+  LATE_90_PLUS
+  MISSED
+}
+
+model Enquiry {
+  id          String        @id @default(cuid())
+  profileId   String
+  profile     CreditProfile @relation(fields: [profileId], references: [id])
+  requestedOn DateTime
+  purpose     EnquiryPurpose // CREDIT_CARD | PERSONAL_LOAN | HOME_LOAN | AUTO_LOAN | OTHER
+  lender      String?
+
+  @@index([profileId, requestedOn])
+}
+
+enum EnquiryPurpose {
+  CREDIT_CARD
+  PERSONAL_LOAN
+  HOME_LOAN
+  AUTO_LOAN
+  OTHER
+}
+
+model ProfileSnapshot {
+  id            String        @id @default(cuid())
+  profileId     String
+  profile       CreditProfile @relation(fields: [profileId], references: [id])
+  capturedAt    DateTime      @default(now())
+  engineVersion String // pins which rule set produced the summary
+  summaryJson   Json // engine output: factors, grade, trace
+}
+
+model ActionPlan {
+  id            String        @id @default(cuid())
+  profileId     String
+  profile       CreditProfile @relation(fields: [profileId], references: [id])
+  status        PlanStatus // SUGGESTED | IN_PROGRESS | COMPLETED | DISMISSED
+  engineVersion String
+  createdAt     DateTime      @default(now())
+
+  items ActionItem[]
+
+  @@index([profileId, status])
+}
+
+model ActionItem {
+  id            String     @id @default(cuid())
+  planId        String
+  plan          ActionPlan @relation(fields: [planId], references: [id])
+  kind          ActionKind
+  priority      Int // engine-computed ordering
+  expectedImpact String // leverage wording — NEVER a promised score delta
+  rationale     String // the deterministic rule, in plain language
+  status        ItemStatus // PENDING | DONE | SKIPPED
+  doneAt        DateTime?
+
+  @@index([planId, status])
+}
+
+enum PlanStatus {
+  SUGGESTED
+  IN_PROGRESS
+  COMPLETED
+  DISMISSED
+}
+
+enum ItemStatus {
+  PENDING
+  DONE
+  SKIPPED
+}
+
+enum ActionKind {
+  REDUCE_UTILIZATION
+  PAY_OVERDUE
+  PAY_EMI_ON_TIME
+  AVOID_NEW_CREDIT
+  DIVERSIFY_CREDIT_MIX
+  CHECK_REPORT_ERRORS
+}
+
+model ReportCheck {
+  id           String        @id @default(cuid())
+  profileId    String
+  profile      CreditProfile @relation(fields: [profileId], references: [id])
+  checkedAt    DateTime      @default(now())
+  findingsJson Json // typed findings: { rule, severity, message, locator }
+}
+
+model ConsentRecord {
+  id        String      @id @default(cuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id])
+  kind      ConsentKind // TERMS | PRIVACY | DATA_DELETION | DEMO_DATA_LABEL_ACK
+  grantedAt DateTime    @default(now())
+  revokedAt DateTime?
+}
+
+enum ConsentKind {
+  TERMS
+  PRIVACY
+  DATA_DELETION
+  DEMO_DATA_LABEL_ACK
+}
