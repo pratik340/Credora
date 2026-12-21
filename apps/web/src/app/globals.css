@@ -50,10 +50,141 @@ body {
   color: #555555;
 }
 
+.form-field select {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #cccccc;
+  border-radius: 8px;
+  background: #ffffff;
+  color: inherit;
+}
+
+.form-field select:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 1px;
+  border-color: #1a5fb4;
+}
+
 .field-error {
   margin: 0.3rem 0 0;
   font-size: 0.8rem;
   color: #c01c28;
+}
+
+/* Signed-in app chrome */
+
+.app-header {
+  border-bottom: 1px solid #e2e2e2;
+  background: #ffffff;
+}
+
+.app-nav {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.app-brand {
+  font-weight: 700;
+  margin-right: 0.5rem;
+}
+
+.app-nav a {
+  color: #1a5fb4;
+  text-decoration: none;
+}
+
+.app-nav a:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 2px;
+}
+
+.app-main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  color: #1a5fb4;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  margin-left: auto;
+}
+
+.link-button:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 2px;
+}
+
+.loading-skeleton {
+  color: #999999;
+}
+
+.loading-skeleton .bigNumber {
+  background: #efefef;
+  border-radius: 8px;
+  min-height: 2.75rem;
+}
+
+.card-plain {
+  background: #ffffff;
+  border: 1px solid #e2e2e2;
+  border-radius: 12px;
+  padding: 1.25rem;
+  max-width: 40rem;
+}
+
+.card-plain h1 {
+  margin-top: 0;
+  font-size: 1.3rem;
+}
+
+.profile-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
+  background: #f5f7fa;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+  font-size: 0.9rem;
+}
+
+.profile-summary dt {
+  font-weight: 600;
+}
+
+.profile-summary dd {
+  margin: 0;
+}
+
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 1rem;
+  font-size: 0.9rem;
+}
+
+.plain-list li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #eeeeee;
+}
+
+.plain-list li:last-child {
+  border-bottom: none;
+}
+
+.home-title {
+  font-size: 1.6rem;
+  margin-top: 0;
 }
 
 .alert {
