@@ -7,6 +7,7 @@ import { FormField } from './FormField';
 import { Alert, SubmitButton } from './SubmitButton';
 import { requestPasswordResetAction } from '@/actions/auth';
 import { emailSchema } from '@/schemas/auth';
+import styles from './auth.module.css';
 
 /** Shown when the request itself throws (network failure, server crash). */
 const NETWORK_ERROR_MESSAGE =
@@ -57,7 +58,7 @@ export function ForgotPasswordPanel({ onRequestReset }: ForgotPasswordPanelProps
   return (
     <AuthCard>
       <h1>Reset your password</h1>
-      <p className="lede">Enter your email and we&apos;ll send you a reset link.</p>
+      <p className={styles.lede}>Enter your email and we&apos;ll send you a reset link.</p>
 
       {outcome ? (
         <Alert variant={outcome.ok ? 'success' : 'error'}>

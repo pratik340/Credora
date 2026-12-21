@@ -5,6 +5,7 @@ import { AuthCard } from '@/components/auth/AuthCard';
 import { FormField } from '@/components/auth/FormField';
 import { Alert, SubmitButton } from '@/components/auth/SubmitButton';
 import { useAuthAction } from '@/hooks/use-auth-action';
+import styles from '@/components/auth/auth.module.css';
 import { registerAction } from '@/actions/auth';
 import { emailSchema, passwordSchema } from '@/schemas/auth';
 
@@ -48,7 +49,7 @@ export default function RegisterPage() {
   return (
     <AuthCard>
       <h1>Create your account</h1>
-      <p className="lede">Start understanding your credit health.</p>
+      <p className={styles.lede}>Start understanding your credit health.</p>
 
       {result ? (
         <Alert variant={result.ok ? 'success' : 'error'}>

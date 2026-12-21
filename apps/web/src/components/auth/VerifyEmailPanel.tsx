@@ -6,6 +6,7 @@ import { Alert, SubmitButton } from './SubmitButton';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { verifyEmailAction } from '@/actions/auth';
 import type { AuthActionResult } from '@/hooks/use-auth-action';
+import styles from './auth.module.css';
 
 export interface VerifyEmailPanelProps {
   /** Raw token from the ?token= query param, or null when absent. */
@@ -42,7 +43,7 @@ export function VerifyEmailPanel({ token, onVerify }: VerifyEmailPanelProps) {
   return (
     <AuthCard>
       <h1>Verify your email</h1>
-      <p className="lede">Confirm this email address belongs to you.</p>
+      <p className={styles.lede}>Confirm this email address belongs to you.</p>
 
       {result ? (
         <Alert variant={result.ok ? 'success' : 'error'}>

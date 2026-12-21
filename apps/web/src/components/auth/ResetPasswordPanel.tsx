@@ -8,6 +8,7 @@ import { Alert, SubmitButton } from './SubmitButton';
 import { useAuthAction } from '@/hooks/use-auth-action';
 import { resetPasswordAction } from '@/actions/auth';
 import { passwordSchema } from '@/schemas/auth';
+import styles from './auth.module.css';
 
 export interface ResetPasswordPanelProps {
   /** Raw token from the ?token= query param, or null when absent. */
@@ -46,7 +47,7 @@ export function ResetPasswordPanel({ token, onReset }: ResetPasswordPanelProps) 
   return (
     <AuthCard>
       <h1>Set a new password</h1>
-      <p className="lede">Choose a strong password you haven&apos;t used elsewhere.</p>
+      <p className={styles.lede}>Choose a strong password you haven&apos;t used elsewhere.</p>
 
       {result ? (
         <Alert variant={result.ok ? 'success' : 'error'}>

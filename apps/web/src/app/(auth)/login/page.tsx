@@ -6,6 +6,7 @@ import { AuthCard } from '@/components/auth/AuthCard';
 import { FormField } from '@/components/auth/FormField';
 import { Alert, SubmitButton } from '@/components/auth/SubmitButton';
 import { emailSchema } from '@/schemas/auth';
+import styles from '@/components/auth/auth.module.css';
 
 type LoginOutcome = { kind: 'idle' } | { kind: 'error'; message: string };
 
@@ -73,7 +74,7 @@ export default function LoginPage() {
   return (
     <AuthCard>
       <h1>Sign in</h1>
-      <p className="lede">Welcome back to Credora.</p>
+      <p className={styles.lede}>Welcome back to Credora.</p>
 
       {outcome.kind === 'error' ? <Alert variant="error">{outcome.message}</Alert> : null}
 
