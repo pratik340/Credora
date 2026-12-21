@@ -86,6 +86,24 @@ describe('utilization (blueprint rev 3)', () => {
     const result = utilization([account({ currentBalancePaise: -5_000n })], DEFAULT_RULES);
     expect(result.aggregateRatio).toBeNull();
     expect(result.band).toBe('NONE');
-    expect(result.dqFindings.length).toBeGreaterThan(0);
+    expect(result.dqFindings.some((finding) => finding.rule === 'DQ-UTIL-003')).toBe(true);
+  });
+
+  it('excludes a negative-balance account from the aggregate AND per-account consistently', () => {
+    // Review regression: with one negative and one positive balance, the
+    // negative record must not reduce the aggregate while perAccount drops
+    // it. Only the valid 30_000/100_000 line participates in both.
+    const result = utilization(
+      [
+        account({ id: 'neg', currentBalancePaise: -50_000n }),
+        account(),
+      ],
+      DEFAULT_RULES,
+    );
+    expect(result.aggregateRatio).toBe(0.3); // 30_000 / 100_000, unaffected by the negative record
+    expect(result.perAccount).toHaveLength(1);
+    expect(result.perAccount[0]?.accountId).toBe('card-1');
+    expect(result.dqFindings.some((finding) => finding.rule === 'DQ-UTIL-003')).toBe(true);
+    expect(result.band).toBe('LOW');
   });
 });

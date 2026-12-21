@@ -20,7 +20,7 @@ export interface AccountInput {
   status?: AccountStatus;
   /** ISO date opened; null/omitted excludes the account from credit-age (surfaced as a DQ finding). */
   openedOn?: string | null;
-  /** ISO date the account became WRITTEN_OFF/SETTLED — the synthetic event's date. */
+  /** ISO date the account became WRITTEN_OFF/SETTLED — the synthetic event's date. Persisted as Prisma `Account.statusChangedOn` (migration 20261221190000); absent dates emit DQ-PH-001 and exclude the synthetic event. */
   statusChangeOn?: string | null;
 }
 

@@ -74,13 +74,13 @@ const burstProfile = {
   asOf: AS_OF,
 };
 
-/** Mixed DPD: on-time, late-30, missed. */
+/** Mixed DPD: historical late + a currently overdue (uncured, most recent) MISSED. */
 const mixedDpdProfile = {
   accounts: [card()],
   payments: [
-    onTime('2026-11-21'),
-    { accountId: 'card-1', dueOn: '2026-10-21', status: 'LATE_30' as const },
-    { accountId: 'card-1', dueOn: '2026-09-21', status: 'MISSED' as const },
+    { accountId: 'card-1', dueOn: '2026-08-21', status: 'ON_TIME' as const },
+    { accountId: 'card-1', dueOn: '2026-09-21', status: 'LATE_30' as const },
+    { accountId: 'card-1', dueOn: '2026-11-21', status: 'MISSED' as const },
   ],
   enquiries: [] as EnquiryInput[],
   asOf: AS_OF,

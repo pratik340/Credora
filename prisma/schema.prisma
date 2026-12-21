@@ -94,6 +94,7 @@ model Account {
   tenureMonths       Int? // EMI loans
   monthlyEmiPaise    BigInt?
   status             AccountStatus // ACTIVE | CLOSED | WRITTEN_OFF | SETTLED
+  statusChangedOn    DateTime? // when the account entered its current status; dates the engine's synthetic severity-4 event for WRITTEN_OFF/SETTLED
 
   payments Payment[]
 

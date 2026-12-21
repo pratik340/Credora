@@ -52,22 +52,38 @@ export function actionPlan(
   const items: ActionItem[] = [];
   let priority = 0;
 
-  // 1. Any overdue payment ⇒ PAY_OVERDUE first, always.
-  const overdue = payments.filter((payment) => payment.status !== 'ON_TIME');
-  const hasOverdue = overdue.length > 0;
+  // 1. A currently overdue obligation ⇒ PAY_OVERDUE first, always.
+  //
+  // Contract (review fix): a non-ON_TIME payment is a HISTORICAL event when a
+  // later payment on the same account is ON_TIME — the obligation was cured
+  // and payment-history severity scoring already reflects it. An account is
+  // CURRENTLY overdue only when its most recent payment (by due date) is not
+  // ON_TIME. Deterministic, explainable, and independent of input order.
+  const latestPaymentByAccount = new Map<string, PaymentInput>();
+  for (const payment of payments) {
+    const latest = latestPaymentByAccount.get(payment.accountId);
+    if (!latest || payment.dueOn > latest.dueOn) {
+      latestPaymentByAccount.set(payment.accountId, payment);
+    }
+  }
+  const overdueAccountIds = [...latestPaymentByAccount.values()]
+    .filter((payment) => payment.status !== 'ON_TIME')
+    .map((payment) => payment.accountId)
+    .sort();
+  const hasOverdue = overdueAccountIds.length > 0;
   if (hasOverdue) {
     priority += 1;
     items.push({
       kind: 'PAY_OVERDUE',
       priority,
       expectedImpact: 'Clearing overdue payments is the highest-leverage step on your profile right now.',
-      rationale: `You have ${overdue.length} payment(s) not marked on time. Bringing every account current is always the first action.`,
+      rationale: `Your most recent due payment on ${overdueAccountIds.length === 1 ? '1 account is' : overdueAccountIds.length + ' accounts are'} not marked on time. Bringing every account current is always the first action.`,
     });
     trace.push({
       rule: 'ACT-001',
-      message: 'PAY_OVERDUE fires when any payment in the input is not ON_TIME.',
-      inputs: { overdueCount: overdue.length, asOf },
-      formula: 'overdueCount > 0 ⇒ PAY_OVERDUE at priority 1',
+      message: 'PAY_OVERDUE fires when the most recent due payment on an account (by due date) is not ON_TIME; earlier late events cured by a later on-time payment are historical and do not fire.',
+      inputs: { currentlyOverdueAccountIds: overdueAccountIds.join(','), asOf },
+      formula: 'for any account: latest payment by dueOn ≠ ON_TIME ⇒ PAY_OVERDUE at priority 1',
       output: true,
     });
   }

@@ -24,6 +24,50 @@ describe('actionPlan (blueprint rev 3, §6)', () => {
     expect(result.items[0]?.priority).toBe(1);
   });
 
+  it('does not fire PAY_OVERDUE for a historical late payment cured by a later on-time one', () => {
+    // Review regression: an old LATE_30 superseded by a later ON_TIME payment
+    // is history (payment-history severity already reflects it), not a
+    // currently overdue obligation.
+    const payments: PaymentInput[] = [
+      { accountId: 'card-1', dueOn: '2026-09-21', status: 'LATE_30' },
+      { accountId: 'card-1', dueOn: '2026-10-21', status: 'ON_TIME' },
+      { accountId: 'card-1', dueOn: '2026-11-21', status: 'ON_TIME' },
+    ];
+    const result = actionPlan([card()], payments, false, AS_OF, rules);
+    expect(result.items.some((entry) => entry.kind === 'PAY_OVERDUE')).toBe(false);
+  });
+
+  it('does not fire PAY_OVERDUE for a historical MISSED payment cured later, but does for an uncured one', () => {
+    const cured: PaymentInput[] = [
+      { accountId: 'card-1', dueOn: '2026-08-21', status: 'MISSED' },
+      { accountId: 'card-1', dueOn: '2026-09-21', status: 'ON_TIME' },
+    ];
+    expect(
+      actionPlan([card()], cured, false, AS_OF, rules).items.some(
+        (entry) => entry.kind === 'PAY_OVERDUE',
+      ),
+    ).toBe(false);
+
+    const uncured: PaymentInput[] = [
+      { accountId: 'card-1', dueOn: '2026-08-21', status: 'ON_TIME' },
+      { accountId: 'card-1', dueOn: '2026-09-21', status: 'MISSED' },
+    ];
+    const result = actionPlan([card()], uncured, false, AS_OF, rules);
+    expect(result.items[0]?.kind).toBe('PAY_OVERDUE');
+  });
+
+  it('fires PAY_OVERDUE per currently-overdue account regardless of input order', () => {
+    const payments: PaymentInput[] = [
+      { accountId: 'card-2', dueOn: '2026-11-01', status: 'ON_TIME' },
+      { accountId: 'card-1', dueOn: '2026-10-01', status: 'LATE_60' },
+    ];
+    const accounts = [card(), card({ id: 'card-2' })];
+    const a = actionPlan(accounts, payments, false, AS_OF, rules);
+    const b = actionPlan(accounts, [...payments].reverse(), false, AS_OF, rules);
+    expect(a.items[0]?.kind).toBe('PAY_OVERDUE');
+    expect(a).toStrictEqual(b); // order-independent
+  });
+
   it('generates REDUCE_UTILIZATION with the exact pay-down to reach 30%', () => {
     // Balance 60,000 on limit 100,000 → target 30,000 → pay down 30,000.
     const result = actionPlan([card({ currentBalancePaise: 60_000n })], [], false, AS_OF, rules);

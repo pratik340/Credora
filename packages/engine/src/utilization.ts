@@ -22,7 +22,7 @@ import type { AccountInput, TraceEntry } from './types.js';
 export type UtilizationBand = 'NONE' | 'LOW' | 'MODERATE' | 'HIGH' | 'MAXED';
 
 export interface UtilizationFinding {
-  rule: 'DQ-UTIL-001' | 'DQ-UTIL-002';
+  rule: 'DQ-UTIL-001' | 'DQ-UTIL-002' | 'DQ-UTIL-003';
   accountId: string;
   message: string;
 }
@@ -62,6 +62,16 @@ export function utilization(
         message: 'Revolving account balance is missing; excluded from utilization until entered.',
       });
     }
+    // A negative balance is an invalid record (credit balances are owed
+    // amounts); it is excluded from the aggregate numerator AND denominator
+    // before any aggregation, consistently with perAccount below.
+    if (isRevolving(account) && account.currentBalancePaise !== null && account.currentBalancePaise < 0n) {
+      dqFindings.push({
+        rule: 'DQ-UTIL-003',
+        accountId: account.id,
+        message: 'Revolving account balance is negative; excluded from utilization (numerator and denominator) as an invalid record.',
+      });
+    }
   }
 
   const usable = accounts.filter(
@@ -69,7 +79,10 @@ export function utilization(
       isRevolving(account) &&
       account.creditLimitPaise !== null &&
       account.creditLimitPaise > 0n &&
-      account.currentBalancePaise !== null,
+      account.currentBalancePaise !== null &&
+      // Negative balances never reach the aggregate: one invalid record must
+      // not shrink the total while perAccount excludes it (review fix).
+      account.currentBalancePaise >= 0n,
   );
 
   if (usable.length === 0) {
@@ -94,14 +107,14 @@ export function utilization(
   const aggregateRatio = safeRatio(totalBalance, totalLimit);
   const perAccount = usable.flatMap((account) => {
     const ratio = safeRatio(account.currentBalancePaise!, account.creditLimitPaise!);
-    // safeRatio can only return null here for a negative balance or an
-    // unsafely huge ratio; either is a data problem, not a ratio — surface
-    // it as a DQ finding and drop the account rather than fabricate a value.
+    // safeRatio can only return null here for an unsafely huge ratio
+    // (negative balances are already excluded above); treat it as a data
+    // problem rather than fabricate a value.
     if (ratio === null) {
       dqFindings.push({
-        rule: 'DQ-UTIL-002',
+        rule: 'DQ-UTIL-003',
         accountId: account.id,
-        message: 'Account balance/limit pair has no representable ratio (negative balance or out-of-range magnitude); excluded.',
+        message: 'Account balance/limit pair has no representable ratio (out-of-range magnitude); excluded.',
       });
       return [];
     }
