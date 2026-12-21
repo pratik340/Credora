@@ -114,4 +114,7 @@ jobs:
         run: npx prisma migrate deploy
 
       - name: PostgreSQL integration tests
-        run: npm test -w @credora/web -- auth-db.integration
+        # One filter matches every *.integration.test.ts suite (auth-db,
+        # plan-db); --no-file-parallelism serializes them — the suites share
+        # one database and clear ALL rows between tests.
+        run: npm test -w @credora/web -- integration --no-file-parallelism
