@@ -1,4 +1,4 @@
-import { Prisma, ProfileSource as PrismaProfileSource, ScoreBand as PrismaScoreBand } from '@prisma/client';
+import { Prisma, ProfileSource as PrismaProfileSource, ScoreBand as PrismaScoreBand, PlanStatus as PrismaPlanStatus } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
 import { bureauScoreBand } from './format';
 import type {
@@ -83,6 +83,21 @@ const profileInclude = {
   enquiries: { orderBy: { id: 'asc' as const } },
 } satisfies Prisma.CreditProfileInclude;
 
+/**
+ * The fork's read shape: the full profile tree PLUS the active action plan
+ * with its items (P3a locked decision 4 — a fork carries the user's plan and
+ * its DONE/SKIPPED progress; copying the plan is part of the fork itself,
+ * never a regeneration). At most one plan is active per profile — the plan
+ * store's transactional supersession enforces that invariant.
+ */
+const forkInclude = {
+  ...profileInclude,
+  actionPlans: {
+    where: { status: { in: ['SUGGESTED', 'IN_PROGRESS'] as PrismaPlanStatus[] } },
+    include: { items: { orderBy: { priority: 'asc' as const } } },
+  },
+} satisfies Prisma.CreditProfileInclude;
+
 type PrismaProfileWithRelations = Prisma.CreditProfileGetPayload<{ include: typeof profileInclude }>;
 
 function toScoreBand(band: PrismaScoreBand): ScoreBand {
@@ -102,6 +117,7 @@ function mapAccount(account: PrismaProfileWithRelations['accounts'][number]): Ac
     daysLate: payment.daysLate,
     amountPaise: payment.amountPaise,
     reportedOn: payment.reportedOn,
+    resolvedAt: payment.resolvedAt,
   }));
   return {
     id: account.id,
@@ -157,6 +173,161 @@ function basicsToPrisma(basics: ProfileBasics): {
   };
 }
 
+/** The record a fork can attach to the copied tree, created in the same transaction. */
+export type ForkAttachment =
+  | { kind: 'account'; data: NewAccount }
+  | { kind: 'enquiry'; data: NewEnquiry }
+  | { kind: 'payment'; accountId: string; data: NewPayment };
+
+/**
+ * The one fork implementation. Runs inside the CALLER's transaction (the
+ * store methods wrap it in `prisma.$transaction`) so a plan-lifecycle write
+ * can compose fork + transition into ONE atomic unit — plan-db's forkAnd*
+ * methods reuse this directly.
+ *
+ * Copies the whole profile tree as a new USER_ENTERED current profile with
+ * `basics` applied, and marks the original no longer current. The original's
+ * CONTENT (source, score, accounts, payments, enquiries, plans) is never
+ * modified — only its isCurrent pointer flips so exactly one live profile
+ * exists. The active action plan and its items (including DONE/SKIPPED
+ * progress) are copied onto the fork (P3a locked decision 4: fork, never
+ * regenerate); plan history stays with the original.
+ *
+ * `basics === null` carries the original's own basics unchanged (entry-path
+ * forks must not alter score/income); a ProfileBasics value applies edits
+ * (the demo-edit fork from the profile form).
+ */
+export async function forkProfileTreeTx(
+  tx: Prisma.TransactionClient,
+  profileId: string,
+  basics: ProfileBasics | null,
+  attachment: ForkAttachment | null,
+): Promise<{ forkId: string; copiedActivePlanId: string | null }> {
+  const original = await tx.creditProfile.findUnique({
+    where: { id: profileId },
+    include: forkInclude,
+  });
+  if (!original) throw new Error('Profile to fork not found');
+
+  // Pointer only: the DEMO original's content is never modified.
+  await tx.creditProfile.update({ where: { id: profileId }, data: { isCurrent: false } });
+
+  const forked = await tx.creditProfile.create({
+    data: {
+      userId: original.userId,
+      source: 'USER_ENTERED',
+      isCurrent: true,
+      ...(basics === null
+        ? {
+            score: original.score,
+            scoreBand: original.scoreBand,
+            isThinFile: original.isThinFile,
+            monthlyIncomePaise: original.monthlyIncomePaise,
+          }
+        : basicsToPrisma(basics)),
+      accounts: {
+        create: original.accounts.map((account) => ({
+          type: account.type,
+          lender: account.lender,
+          creditLimitPaise: account.creditLimitPaise,
+          currentBalancePaise: account.currentBalancePaise,
+          openedOn: account.openedOn,
+          tenureMonths: account.tenureMonths,
+          monthlyEmiPaise: account.monthlyEmiPaise,
+          status: account.status,
+          statusChangedOn: account.statusChangedOn,
+          payments: {
+            create: [
+              ...account.payments.map((payment) => ({
+                dueOn: payment.dueOn,
+                status: payment.status,
+                daysLate: payment.daysLate,
+                amountPaise: payment.amountPaise,
+                reportedOn: payment.reportedOn,
+                resolvedAt: payment.resolvedAt,
+              })),
+              // Entry-path fork: the new payment rides along on its
+              // account's copy inside the same transaction. A fresh payment
+              // is unresolved by definition.
+              ...(attachment?.kind === 'payment' && account.id === attachment.accountId
+                ? [
+                    {
+                      dueOn: attachment.data.dueOn,
+                      status: attachment.data.status,
+                      daysLate: attachment.data.daysLate,
+                      amountPaise: attachment.data.amountPaise,
+                    },
+                  ]
+                : []),
+            ],
+          },
+        })),
+        ...(attachment?.kind === 'account'
+          ? [
+              {
+                type: attachment.data.type,
+                lender: attachment.data.lender,
+                creditLimitPaise: attachment.data.creditLimitPaise,
+                currentBalancePaise: attachment.data.currentBalancePaise,
+                openedOn: attachment.data.openedOn,
+                tenureMonths: attachment.data.tenureMonths,
+                monthlyEmiPaise: attachment.data.monthlyEmiPaise,
+                status: attachment.data.status,
+              },
+            ]
+          : []),
+      },
+      enquiries: {
+        create: [
+          ...original.enquiries.map((enquiry) => ({
+            requestedOn: enquiry.requestedOn,
+            purpose: enquiry.purpose,
+            lender: enquiry.lender,
+          })),
+          ...(attachment?.kind === 'enquiry'
+            ? [
+                {
+                  requestedOn: attachment.data.requestedOn,
+                  purpose: attachment.data.purpose,
+                  lender: attachment.data.lender,
+                },
+              ]
+            : []),
+        ],
+      },
+      actionPlans: {
+        create: original.actionPlans.map((plan) => ({
+          status: plan.status,
+          engineVersion: plan.engineVersion,
+          // Preserve the generation timestamp — it anchors the overdue
+          // resolution cutoff when the copied plan's items are resolved.
+          createdAt: plan.createdAt,
+          items: {
+            create: plan.items.map((item) => ({
+              kind: item.kind,
+              priority: item.priority,
+              expectedImpact: item.expectedImpact,
+              rationale: item.rationale,
+              status: item.status,
+              doneAt: item.doneAt,
+              resolvedAt: item.resolvedAt,
+              payDownPaise: item.payDownPaise,
+              ruleId: item.ruleId,
+            })),
+          },
+        })),
+      },
+    },
+  });
+
+  // Nested creates do not return child ids; fetch the copied active plan when
+  // one was copied so the caller can transition its items on the fork.
+  const copiedPlan = original.actionPlans.length
+    ? await tx.actionPlan.findFirst({ where: { profileId: forked.id }, select: { id: true } })
+    : null;
+  return { forkId: forked.id, copiedActivePlanId: copiedPlan?.id ?? null };
+}
+
 export class PrismaProfileStore implements ProfileStore {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -199,120 +370,18 @@ export class PrismaProfileStore implements ProfileStore {
   }
 
   /**
-   * The one fork implementation. Everything happens in ONE transaction: read
-   * the original with its full tree, flip only its isCurrent pointer, create
-   * the USER_ENTERED fork with the copied tree — and, when `attachment` is
-   * given, the new record is created inline on the fork (a payment appends to
-   * its account's copy), so fork + write are atomic by construction.
-   *
-   * `basics === null` carries the original's own basics unchanged (entry-path
-   * forks must not alter score/income); a ProfileBasics value applies edits
-   * (the demo-edit fork from the profile form).
+   * Demo-edit fork (locked decision): delegate to the module-level
+   * forkProfileTreeTx inside one transaction — which, since P3a, also copies
+   * the active action plan and its items onto the fork (locked decision 4).
    */
   private async forkTree(
     profileId: string,
     basics: ProfileBasics | null,
-    attachment:
-      | { kind: 'account'; data: NewAccount }
-      | { kind: 'enquiry'; data: NewEnquiry }
-      | { kind: 'payment'; accountId: string; data: NewPayment }
-      | null,
+    attachment: ForkAttachment | null,
   ): Promise<string> {
-    const [forkId] = await this.prisma.$transaction(async (tx) => {
-      const original = await tx.creditProfile.findUnique({
-        where: { id: profileId },
-        include: profileInclude,
-      });
-      if (!original) throw new Error('Profile to fork not found');
-
-      // Pointer only: the DEMO original's content is never modified.
-      await tx.creditProfile.update({ where: { id: profileId }, data: { isCurrent: false } });
-
-      const forked = await tx.creditProfile.create({
-        data: {
-          userId: original.userId,
-          source: 'USER_ENTERED',
-          isCurrent: true,
-          ...(basics === null
-            ? {
-                score: original.score,
-                scoreBand: original.scoreBand,
-                isThinFile: original.isThinFile,
-                monthlyIncomePaise: original.monthlyIncomePaise,
-              }
-            : basicsToPrisma(basics)),
-          accounts: {
-            create: original.accounts.map((account) => ({
-              type: account.type,
-              lender: account.lender,
-              creditLimitPaise: account.creditLimitPaise,
-              currentBalancePaise: account.currentBalancePaise,
-              openedOn: account.openedOn,
-              tenureMonths: account.tenureMonths,
-              monthlyEmiPaise: account.monthlyEmiPaise,
-              status: account.status,
-              statusChangedOn: account.statusChangedOn,
-              payments: {
-                create: [
-                  ...account.payments.map((payment) => ({
-                    dueOn: payment.dueOn,
-                    status: payment.status,
-                    daysLate: payment.daysLate,
-                    amountPaise: payment.amountPaise,
-                    reportedOn: payment.reportedOn,
-                  })),
-                  // Entry-path fork: the new payment rides along on its
-                  // account's copy inside the same transaction.
-                  ...(attachment?.kind === 'payment' && account.id === attachment.accountId
-                    ? [
-                        {
-                          dueOn: attachment.data.dueOn,
-                          status: attachment.data.status,
-                          daysLate: attachment.data.daysLate,
-                          amountPaise: attachment.data.amountPaise,
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            })),
-            ...(attachment?.kind === 'account'
-              ? [
-                  {
-                    type: attachment.data.type,
-                    lender: attachment.data.lender,
-                    creditLimitPaise: attachment.data.creditLimitPaise,
-                    currentBalancePaise: attachment.data.currentBalancePaise,
-                    openedOn: attachment.data.openedOn,
-                    tenureMonths: attachment.data.tenureMonths,
-                    monthlyEmiPaise: attachment.data.monthlyEmiPaise,
-                    status: attachment.data.status,
-                  },
-                ]
-              : []),
-          },
-          enquiries: {
-            create: [
-              ...original.enquiries.map((enquiry) => ({
-                requestedOn: enquiry.requestedOn,
-                purpose: enquiry.purpose,
-                lender: enquiry.lender,
-              })),
-              ...(attachment?.kind === 'enquiry'
-                ? [
-                    {
-                      requestedOn: attachment.data.requestedOn,
-                      purpose: attachment.data.purpose,
-                      lender: attachment.data.lender,
-                    },
-                  ]
-                : []),
-            ],
-          },
-        },
-      });
-      return [forked.id] as const;
-    });
+    const { forkId } = await this.prisma.$transaction((tx) =>
+      forkProfileTreeTx(tx, profileId, basics, attachment),
+    );
     return forkId;
   }
 

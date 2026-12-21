@@ -32,6 +32,8 @@ export interface PaymentRow {
   daysLate: number;
   amountPaise: bigint | null;
   reportedOn: Date | null;
+  /** Explicit outstanding-obligation resolution (locked decision 1); null = still outstanding. */
+  resolvedAt: Date | null;
 }
 
 export interface AccountRow {
