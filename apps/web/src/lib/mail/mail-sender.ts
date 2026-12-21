@@ -29,13 +29,14 @@ export interface MailSender {
 
 /**
  * Dev adapter: prints the mail to the server console. No network, no vendor.
- * Token-bearing URLs are emitted ONLY outside production (task security
- * requirement 2): in production the adapter logs a redacted event line, so
- * even an accidentally-wired dev adapter can never leak a raw token into logs.
+ * Token-bearing URLs are emitted ONLY in explicit development mode (task
+ * security requirement 2): in every other environment — production, test, or
+ * any unset/other NODE_ENV — the adapter logs a redacted event line, so even
+ * an accidentally-wired dev adapter can never leak a raw token into logs.
  */
 export class ConsoleMailSender implements MailSender {
   async send(mail: OutgoingMail): Promise<void> {
-    const dev = process.env.NODE_ENV !== 'production';
+    const dev = process.env.NODE_ENV === 'development';
     switch (mail.kind) {
       case 'verify':
         if (dev) {

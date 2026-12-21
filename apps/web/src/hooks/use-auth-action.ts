@@ -21,6 +21,10 @@ export interface UseAuthActionResult {
   reset: () => void;
 }
 
+/** Shown when the action itself rejects (network failure, server crash). */
+const UNEXPECTED_ERROR_MESSAGE =
+  'Something went wrong. Please try again in a little while.';
+
 /** Shared pending/result state for auth forms backed by server actions. */
 export function useAuthAction(): UseAuthActionResult {
   const [isPending, setIsPending] = useState(false);
@@ -30,6 +34,13 @@ export function useAuthAction(): UseAuthActionResult {
     setIsPending(true);
     try {
       const outcome = await action();
+      setResult(outcome);
+      return outcome;
+    } catch {
+      // Rejected action (network failure, server error): surface a generic,
+      // visible failure — never the raw error, which could leak server
+      // details. No automatic retry.
+      const outcome: AuthActionResult = { ok: false, error: UNEXPECTED_ERROR_MESSAGE };
       setResult(outcome);
       return outcome;
     } finally {

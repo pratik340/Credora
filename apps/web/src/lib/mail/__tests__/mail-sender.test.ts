@@ -39,4 +39,24 @@ describe('ConsoleMailSender token redaction', () => {
     expect(output).toContain('verification email dispatched');
     expect(output).toContain('reset email dispatched');
   });
+
+  it.each(['test', 'staging', ''] as const)(
+    'redacts token-bearing URLs outside explicit development (NODE_ENV=%s)',
+    async (nodeEnv) => {
+      // '' stands in for an unset NODE_ENV: also NOT 'development', so it
+      // must redact under the strict-equality gate.
+      vi.stubEnv('NODE_ENV', nodeEnv);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const sender = new ConsoleMailSender();
+
+      await sender.send(mail('verify'));
+      await sender.send(mail('reset'));
+
+      const output = log.mock.calls.map((call) => String(call[0])).join('\n');
+      // Full URLs only in explicit development — every other value redacts.
+      expect(output).not.toContain('SECRET-TOKEN');
+      expect(output).toContain('verification email dispatched');
+      expect(output).toContain('reset email dispatched');
+    },
+  );
 });

@@ -80,6 +80,22 @@ describe('register form', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts.');
   });
+
+  it('shows a safe generic error and restores pending state when the action rejects', async () => {
+    mockedRegister.mockRejectedValue(new Error('read ECONNREFUSED 10.0.0.1:5432 — secret server details'));
+    const user = userEvent.setup();
+    render(<RegisterPage />);
+    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
+    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    const alert = await screen.findByRole('alert');
+    // Safe generic message only — no leaked host, port, or error internals.
+    expect(alert).toHaveTextContent(/something went wrong/i);
+    expect(alert).not.toHaveTextContent(/ECONNREFUSED|10\.0\.0\.1|5432/i);
+    // The pending state was restored: the submit button is enabled again.
+    expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled();
+  });
 });
 
 describe('login form', () => {
@@ -200,5 +216,20 @@ describe('reset-password panel', () => {
       token: 'tok_abcdefabcdefabcdef',
       newPassword: VALID_PASSWORD,
     });
+  });
+
+  it('shows a safe generic error and restores pending state when the action rejects', async () => {
+    mockedReset.mockRejectedValue(new Error('read ECONNREFUSED 10.0.0.1:5432 — secret server details'));
+    const user = userEvent.setup();
+    render(<ResetPasswordPanel token="tok_abcdefabcdefabcdef" />);
+    await user.type(screen.getByLabelText('New password'), VALID_PASSWORD);
+    await user.click(screen.getByRole('button', { name: /update password/i }));
+
+    const alert = await screen.findByRole('alert');
+    // Safe generic message only — no leaked host, port, or error internals.
+    expect(alert).toHaveTextContent(/something went wrong/i);
+    expect(alert).not.toHaveTextContent(/ECONNREFUSED|10\.0\.0\.1|5432/i);
+    // The pending state was restored: the submit button is enabled again.
+    expect(screen.getByRole('button', { name: /update password/i })).toBeEnabled();
   });
 });
