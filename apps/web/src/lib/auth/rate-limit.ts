@@ -61,7 +61,12 @@ export class RateLimiter {
 export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   login: { maxAttempts: 5, windowMs: 15 * 60_000 },
   register: { maxAttempts: 3, windowMs: 60 * 60_000 },
+  // Issuance of reset links only. Deliberately SEPARATE from the redemption
+  // budget below: unauthenticated request spam can exhaust this cap, and it
+  // must never block the legitimate token holder from completing a reset.
   reset: { maxAttempts: 3, windowMs: 60 * 60_000 },
+  // Valid-token redemption budget, owned by the completion step alone.
+  resetComplete: { maxAttempts: 5, windowMs: 15 * 60_000 },
 };
 
 export function authRateLimitConfig(bucket: string): RateLimitConfig {

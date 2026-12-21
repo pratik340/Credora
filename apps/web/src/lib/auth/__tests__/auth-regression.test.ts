@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryAuthDb } from './fake-db';
 import { MailSender, OutgoingMail } from '../../mail/mail-sender';
-import { RateLimiter } from '../rate-limit';
+import { RateLimiter, authRateLimitConfig } from '../rate-limit';
 import {
   AuthCtx,
   authorizeUser,
@@ -250,23 +250,25 @@ describe('review fix 3 — BOTH rate-limit dimensions on all three flows', () =>
     expect(sixth).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } }); // new account, same IP
   });
 
-  it('reset completion: per-account cap (shared with reset requests) blocks the attempt once full', async () => {
+  it('reset completion: exhausting the ISSUANCE budget does NOT block a valid token (separate buckets)', async () => {
     const { ctx, db } = makeCtx(5);
     await registerVerifiedUser(ctx);
-    // One reset request consumes account attempt 1 and yields a real token.
+    // One reset request consumes issuance attempt 1 and yields a real token;
+    // four more requests from fresh IPs fill the issuance account bucket.
     const token = await issueResetToken(ctx, EMAIL, '10.6.0.1');
-    // Four more requests from fresh IPs fill the account bucket (attempts 2–5).
     for (let i = 0; i < 4; i += 1) {
       expect((await requestPasswordReset({ email: EMAIL, ip: `10.6.1.${i}` }, ctx)).ok).toBe(true);
     }
     expect(await db.getSessionVersion((await db.findUserByEmail(EMAIL))!.id)).toBe(0);
 
-    // Completing with the REAL token from a fresh IP still hits the account
-    // cap — requests and completions of one account share one bucket.
-    const blocked = await resetPassword({ token, newPassword: 'reset pass 1', ip: '10.6.2.1' }, ctx);
-    expect(blocked).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } });
-    // Nothing was applied: the account dimension blocks before the token is touched.
-    expect(await db.getSessionVersion((await db.findUserByEmail(EMAIL))!.id)).toBe(0);
+    // Issuance is now exhausted — the next request is refused.
+    const extra = await requestPasswordReset({ email: EMAIL, ip: '10.6.3.9' }, ctx);
+    expect(extra).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } });
+
+    // Redemption draws on its OWN budget (resetComplete), so the real token
+    // still completes: issuance spam cannot lock the account holder out.
+    expect(await resetPassword({ token, newPassword: 'reset pass 1', ip: '10.6.2.1' }, ctx)).toEqual({ ok: true });
+    expect(await db.getSessionVersion((await db.findUserByEmail(EMAIL))!.id)).toBe(1);
   });
 
   it('reset completion: below the account cap, a real token completes from a fresh IP', async () => {
@@ -293,6 +295,103 @@ describe('review fix 3 — BOTH rate-limit dimensions on all three flows', () =>
     }
     expect(results.slice(0, 5).every((r) => r.ok)).toBe(true);
     expect(results[5]).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } });
+  });
+});
+
+describe('reset bucket separation — the REAL budgets (reset 3/60min, resetComplete 5/15min)', () => {
+  /** Same harness, but the limiter runs the shipped RATE_LIMITS table. */
+  function makeRealBudgetCtx() {
+    const base = makeCtx();
+    const clock = { nowMs: base.ctx.now.getTime() };
+    base.ctx.limiter = new RateLimiter(authRateLimitConfig, () => clock.nowMs);
+    return { ...base, clock };
+  }
+
+  it('three issuance requests exhaust the reset budget, yet a valid token still redeems', async () => {
+    const { ctx, db } = makeRealBudgetCtx();
+    await registerVerifiedUser(ctx);
+
+    const token = await issueResetToken(ctx, EMAIL, '10.9.0.1');
+    await requestPasswordReset({ email: EMAIL, ip: '10.9.0.2' }, ctx);
+    await requestPasswordReset({ email: EMAIL, ip: '10.9.0.3' }, ctx);
+    // Issuance cap (3/hour, per-IP AND per-account) is now spent.
+    const fourth = await requestPasswordReset({ email: EMAIL, ip: '10.9.0.4' }, ctx);
+    expect(fourth).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } });
+
+    // Redemption runs on the resetComplete budget — unexhausted, so the
+    // legitimate token holder completes the reset despite the spent issuance.
+    expect(await resetPassword({ token, newPassword: 'separate 11', ip: '10.9.1.1' }, ctx)).toEqual({ ok: true });
+    expect(await db.getSessionVersion((await db.findUserByEmail(EMAIL))!.id)).toBe(1);
+
+    // Token reuse stays INVALID (single-use) and the redemption budget still
+    // applies — not an unlimited path.
+    const reuse = await resetPassword({ token, newPassword: 'separate 22', ip: '10.9.1.2' }, ctx);
+    expect(reuse).toEqual({ ok: false, error: { code: 'INVALID_TOKEN' } });
+  });
+
+  it('redemption enforces its own per-IP cap: the 6th completion from one IP is refused', async () => {
+    const { ctx } = makeRealBudgetCtx();
+    const tokens: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const email = `ipdim${i}@credora.example`;
+      await registerVerifiedUser(ctx, email, `10.10.0.${i}`);
+      tokens.push(await issueResetToken(ctx, email, `10.10.1.${i}`));
+    }
+    const results = [];
+    for (let i = 0; i < 6; i += 1) {
+      results.push(await resetPassword({ token: tokens[i] ?? '', newPassword: 'ip dim 11', ip: '10.10.2.1' }, ctx));
+    }
+    // Five completions pass, the 6th from the same IP hits resetComplete's IP cap.
+    expect(results.slice(0, 5).every((r) => r.ok)).toBe(true);
+    expect(results[5]).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } });
+    // The refused token was never touched: a fresh IP redeems it fine.
+    expect(await resetPassword({ token: tokens[5] ?? '', newPassword: 'ip dim 22', ip: '10.10.2.2' }, ctx)).toEqual({ ok: true });
+  });
+
+  it('redemption enforces its own per-account cap: the 6th attempt for one account is refused', async () => {
+    const { ctx, clock } = makeRealBudgetCtx();
+    await registerVerifiedUser(ctx);
+
+    // Three issuance attempts (the account's whole hourly budget) yield tokens.
+    const t1 = await issueResetToken(ctx, EMAIL, '10.11.0.1');
+    const t2 = await issueResetToken(ctx, EMAIL, '10.11.0.2');
+    const t3 = await issueResetToken(ctx, EMAIL, '10.11.0.3');
+
+    // Every redemption attempt below uses a DISTINCT IP, so only the account
+    // dimension can fill. Attempts with owner-resolving (even consumed) tokens
+    // consume the resetComplete account bucket before the token is judged.
+    expect(await resetPassword({ token: t1, newPassword: 'acct dim 1', ip: '10.11.1.1' }, ctx)).toEqual({ ok: true });
+    for (const [token, ip] of [
+      [t2, '10.11.1.2'],
+      [t3, '10.11.1.3'],
+      [t2, '10.11.1.4'],
+      [t3, '10.11.1.5'],
+    ] as const) {
+      expect(await resetPassword({ token, newPassword: 'acct dim 2', ip }, ctx)).toEqual({
+        ok: false,
+        error: { code: 'INVALID_TOKEN' },
+      });
+    }
+    // Account budget (5/15min) is spent — the 6th attempt is refused outright.
+    const blocked = await resetPassword({ token: t2, newPassword: 'acct dim 3', ip: '10.11.1.6' }, ctx);
+    expect(blocked).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } });
+    expect(clock.nowMs).toBeGreaterThan(0); // all inside one 15-minute window
+  });
+
+  it('garbage tokens keep existing behavior: INVALID_TOKEN via the per-token key, never a shared-account block', async () => {
+    const { ctx } = makeRealBudgetCtx();
+    await registerVerifiedUser(ctx);
+    // Drain the account's issuance budget first.
+    await issueResetToken(ctx, EMAIL, '10.12.0.1');
+    await requestPasswordReset({ email: EMAIL, ip: '10.12.0.2' }, ctx);
+    await requestPasswordReset({ email: EMAIL, ip: '10.12.0.3' }, ctx);
+
+    // An unknown token has no owner: it keys to token:<hash> with the IP
+    // dimension — it is INVALID_TOKEN, untouched by the account's budgets.
+    expect(await resetPassword({ token: 'no-such-token', newPassword: 'garbage 11', ip: '10.12.1.1' }, ctx)).toEqual({
+      ok: false,
+      error: { code: 'INVALID_TOKEN' },
+    });
   });
 });
 

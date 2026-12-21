@@ -30,7 +30,7 @@ export type ServiceError =
   | { code: 'UNVERIFIED_EMAIL' }
   | { code: 'INVALID_CREDENTIALS' };
 
-type LimitBucket = 'login' | 'register' | 'reset';
+type LimitBucket = 'login' | 'register' | 'reset' | 'resetComplete';
 
 /** The two rate-limit dimensions every flow enforces (review fix 3). */
 function limitKey(dimension: 'ip' | 'account', value: string): string {
@@ -163,12 +163,14 @@ export async function resetPassword(
   }
 
   const tokenHash = hashToken(raw.token);
-  // Account-keyed limit for this flow: the token owner's email — the same
-  // account bucket the reset REQUEST consumed, so requests and completions
-  // of one account share one cap. Garbage tokens (no owner) fall back to a
+  // Account-keyed limit for this flow: the token owner's email. Redemption
+  // consumes its OWN budget (resetComplete: 5/15min), deliberately separate
+  // from the issuance cap — unauthenticated request spam can exhaust the
+  // issuance budget but can never block the legitimate token holder from
+  // completing their reset. Garbage tokens (no owner) fall back to a
   // per-token key; the IP dimension still applies to them.
   const owner = await ctx.db.findTokenOwner(tokenHash);
-  const limited = enforceBoth(ctx.limiter, 'reset', raw.ip, owner?.email ?? `token:${tokenHash}`);
+  const limited = enforceBoth(ctx.limiter, 'resetComplete', raw.ip, owner?.email ?? `token:${tokenHash}`);
   if (limited) return limited;
 
   const passwordHash = await hashPassword(parsed.data);
