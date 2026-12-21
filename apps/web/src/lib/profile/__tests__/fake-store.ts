@@ -1,5 +1,5 @@
-import type { ProfileBasics, ProfileRow } from '../../types';
-import type { NewAccount, NewEnquiry, NewPayment, ProfileStore } from '../../profile-db';
+import type { ProfileBasics, ProfileRow } from '../types';
+import type { NewAccount, NewEnquiry, NewPayment, ProfileStore } from '../profile-db';
 
 /**
  * In-memory ProfileStore mirroring the Prisma implementation's semantics:
@@ -99,14 +99,14 @@ export class InMemoryProfileStore implements ProfileStore {
   async addAccount(profileId: string, data: NewAccount): Promise<void> {
     const profile = this.profiles.get(profileId);
     if (!profile) throw new Error('Profile not found');
-    profile.accounts.push({ id: this.id(), profileId, ...data, payments: [] });
+    profile.accounts.push({ id: this.id(), profileId, statusChangedOn: null, ...data, payments: [] });
   }
 
   async addPayment(accountId: string, data: NewPayment): Promise<void> {
     for (const profile of this.profiles.values()) {
       const account = profile.accounts.find((candidate) => candidate.id === accountId);
       if (account) {
-        account.payments.push({ id: this.id(), accountId, ...data });
+        account.payments.push({ id: this.id(), accountId, reportedOn: null, ...data });
         return;
       }
     }

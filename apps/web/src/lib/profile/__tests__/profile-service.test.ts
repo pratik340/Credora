@@ -116,11 +116,12 @@ describe('saveProfileBasics on a DEMO profile (the locked fork)', () => {
 
 describe('saveProfileBasics on a USER_ENTERED profile', () => {
   it('updates in place without forking', async () => {
-    const { value } = await createUserProfile(store, userA, basics);
-    const result = await saveProfileBasics(store, userA, value.profileId, changedBasics);
+    const created = await createUserProfile(store, userA, basics);
+    if (!created.ok) throw new Error('unexpected setup failure');
+    const result = await saveProfileBasics(store, userA, created.value.profileId, changedBasics);
     expect(result).toEqual({ ok: true, value: { forked: false } });
     expect(store.profiles.size).toBe(1);
-    expect((await store.findProfile(value.profileId))?.score).toBe(680);
+    expect((await store.findProfile(created.value.profileId))?.score).toBe(680);
   });
 });
 
