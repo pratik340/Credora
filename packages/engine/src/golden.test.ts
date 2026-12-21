@@ -118,7 +118,7 @@ describe('golden profiles (blueprint determinism contract)', () => {
     const utilFactor = analysis.factors.find((factor) => factor.key === 'UTILIZATION');
     expect(utilFactor?.score).toBe(0); // clamp(1 − 1.25) → 0
 
-    const plan = actionPlan(maxedProfile.accounts, maxedProfile.payments, false, AS_OF, DEFAULT_RULES);
+    const plan = actionPlan(maxedProfile.accounts, [], false, AS_OF, DEFAULT_RULES);
     const item = plan.items.find((entry) => entry.kind === 'REDUCE_UTILIZATION');
     // Balance 125,000 → target ceil(0.3 × 100,000) = 30,000 → pay down 95,000.
     expect(item?.payDownPaise).toBe(95_000n);
@@ -137,7 +137,7 @@ describe('golden profiles (blueprint determinism contract)', () => {
     const eqFactor = analysis.factors.find((factor) => factor.key === 'ENQUIRIES');
     expect(eqFactor?.score).toBeCloseTo(0.55, 5);
 
-    const plan = actionPlan(burstProfile.accounts, burstProfile.payments, true, AS_OF, DEFAULT_RULES);
+    const plan = actionPlan(burstProfile.accounts, [], true, AS_OF, DEFAULT_RULES);
     expect(plan.items.some((entry) => entry.kind === 'AVOID_NEW_CREDIT')).toBe(true);
   });
 
@@ -149,7 +149,9 @@ describe('golden profiles (blueprint determinism contract)', () => {
 
     const plan = actionPlan(
       mixedDpdProfile.accounts,
-      mixedDpdProfile.payments,
+      // Explicit current-overdue contract: the most recent MISSED payment is
+      // declared as an obligation still outstanding as of AS_OF.
+      [{ accountId: 'card-1', dueOn: '2026-11-21' }],
       false,
       AS_OF,
       DEFAULT_RULES,

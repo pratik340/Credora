@@ -45,6 +45,7 @@ export type {
   AccountInput,
   PaymentStatus,
   PaymentInput,
+  OverdueObligationInput,
   EnquiryPurpose,
   EnquiryInput,
   TraceEntry,
@@ -52,6 +53,7 @@ export type {
 export {
   utilization,
   utilBand,
+  validatedRevolvingAccounts,
   type UtilizationBand,
   type UtilizationFinding,
   type UtilizationResult,

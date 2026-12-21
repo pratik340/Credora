@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_RULES } from './rules.js';
 import { actionPlan } from './actions.js';
 import { enquiries } from './enquiries.js';
-import type { AccountInput, EnquiryInput, PaymentInput } from './types.js';
+import type { AccountInput, EnquiryInput, OverdueObligationInput } from './types.js';
 
 const AS_OF = '2026-12-21';
 const rules = DEFAULT_RULES;
@@ -17,53 +17,44 @@ const card = (overrides: Partial<AccountInput> = {}): AccountInput => ({
 });
 
 describe('actionPlan (blueprint rev 3, §6)', () => {
-  it('puts PAY_OVERDUE first when any payment is overdue', () => {
-    const payments: PaymentInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21', status: 'LATE_30' }];
-    const result = actionPlan([card()], payments, false, AS_OF, rules);
+  it('fires PAY_OVERDUE at priority 1 on an explicitly declared overdue obligation', () => {
+    const obligations: OverdueObligationInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21' }];
+    const result = actionPlan([card()], obligations, false, AS_OF, rules);
     expect(result.items[0]?.kind).toBe('PAY_OVERDUE');
     expect(result.items[0]?.priority).toBe(1);
   });
 
-  it('does not fire PAY_OVERDUE for a historical late payment cured by a later on-time one', () => {
-    // Review regression: an old LATE_30 superseded by a later ON_TIME payment
-    // is history (payment-history severity already reflects it), not a
-    // currently overdue obligation.
-    const payments: PaymentInput[] = [
-      { accountId: 'card-1', dueOn: '2026-09-21', status: 'LATE_30' },
-      { accountId: 'card-1', dueOn: '2026-10-21', status: 'ON_TIME' },
-      { accountId: 'card-1', dueOn: '2026-11-21', status: 'ON_TIME' },
-    ];
-    const result = actionPlan([card()], payments, false, AS_OF, rules);
+  it('does not fire PAY_OVERDUE for historical late/missed payments with no declared obligation', () => {
+    // Review regression: the plan API takes NO payment history at all —
+    // late/missed events belong to payment-history scoring exclusively, and
+    // only a declared OverdueObligationInput can fire PAY_OVERDUE. With no
+    // declared obligation nothing fires, and current status is never
+    // inferred from the absence of a later event.
+    const result = actionPlan([card()], [], false, AS_OF, rules);
     expect(result.items.some((entry) => entry.kind === 'PAY_OVERDUE')).toBe(false);
+    expect(result.trace.some((entry) => entry.rule === 'ACT-001')).toBe(false);
   });
 
-  it('does not fire PAY_OVERDUE for a historical MISSED payment cured later, but does for an uncured one', () => {
-    const cured: PaymentInput[] = [
-      { accountId: 'card-1', dueOn: '2026-08-21', status: 'MISSED' },
-      { accountId: 'card-1', dueOn: '2026-09-21', status: 'ON_TIME' },
-    ];
-    expect(
-      actionPlan([card()], cured, false, AS_OF, rules).items.some(
-        (entry) => entry.kind === 'PAY_OVERDUE',
-      ),
-    ).toBe(false);
-
-    const uncured: PaymentInput[] = [
-      { accountId: 'card-1', dueOn: '2026-08-21', status: 'ON_TIME' },
-      { accountId: 'card-1', dueOn: '2026-09-21', status: 'MISSED' },
-    ];
-    const result = actionPlan([card()], uncured, false, AS_OF, rules);
+  it('fires PAY_OVERDUE only on explicitly declared obligations and keeps them out of PH scoring', () => {
+    // Two accounts with identical history-like patterns: one with a declared
+    // outstanding obligation, one without. Only the declared one fires.
+    const accounts = [card(), card({ id: 'card-2' })];
+    const obligations: OverdueObligationInput[] = [{ accountId: 'card-1', dueOn: '2026-11-01' }];
+    const result = actionPlan(accounts, obligations, false, AS_OF, rules);
     expect(result.items[0]?.kind).toBe('PAY_OVERDUE');
+    expect(result.trace.find((entry) => entry.rule === 'ACT-001')?.inputs).toMatchObject({
+      currentlyOverdueAccountIds: 'card-1',
+    });
   });
 
-  it('fires PAY_OVERDUE per currently-overdue account regardless of input order', () => {
-    const payments: PaymentInput[] = [
-      { accountId: 'card-2', dueOn: '2026-11-01', status: 'ON_TIME' },
-      { accountId: 'card-1', dueOn: '2026-10-01', status: 'LATE_60' },
+  it('fires PAY_OVERDUE per declared obligation regardless of input order', () => {
+    const obligations: OverdueObligationInput[] = [
+      { accountId: 'card-2', dueOn: '2026-11-01' },
+      { accountId: 'card-1', dueOn: '2026-10-01' },
     ];
     const accounts = [card(), card({ id: 'card-2' })];
-    const a = actionPlan(accounts, payments, false, AS_OF, rules);
-    const b = actionPlan(accounts, [...payments].reverse(), false, AS_OF, rules);
+    const a = actionPlan(accounts, obligations, false, AS_OF, rules);
+    const b = actionPlan(accounts, [...obligations].reverse(), false, AS_OF, rules);
     expect(a.items[0]?.kind).toBe('PAY_OVERDUE');
     expect(a).toStrictEqual(b); // order-independent
   });
@@ -96,6 +87,31 @@ describe('actionPlan (blueprint rev 3, §6)', () => {
     expect(item?.payDownPaise).toBe(3_333n);
   });
 
+  it('excludes a negative-balance account from the pay-down consistently with utilization', () => {
+    // Review regression: one invalid (negative) record must not skew
+    // REDUCE_UTILIZATION. Aggregate over valid accounts only: 30,000/100,000
+    // = 30% → inside the LOW band edge, so no item fires at all; the
+    // negative account affects neither numerator, denominator, nor pay-down.
+    const accounts = [
+      card({ id: 'neg', currentBalancePaise: -50_000n, creditLimitPaise: 100_000n }),
+      card({ currentBalancePaise: 30_000n }),
+    ];
+    const result = actionPlan(accounts, [], false, AS_OF, rules);
+    expect(result.items.find((entry) => entry.kind === 'REDUCE_UTILIZATION')).toBeUndefined();
+  });
+
+  it('pays down to the 30% band using only validated balances when the negative account would have changed the result', () => {
+    // Valid line alone: 60,000/100,000 → pay down 30,000. The negative
+    // record, had it been included, would have shifted both totals.
+    const accounts = [
+      card({ id: 'neg', currentBalancePaise: -50_000n, creditLimitPaise: 100_000n }),
+      card({ currentBalancePaise: 60_000n }),
+    ];
+    const result = actionPlan(accounts, [], false, AS_OF, rules);
+    const item = result.items.find((entry) => entry.kind === 'REDUCE_UTILIZATION');
+    expect(item?.payDownPaise).toBe(30_000n);
+  });
+
   it('fires AVOID_NEW_CREDIT on an enquiry burst and never advises closing accounts', () => {
     const result = actionPlan([card()], [], true, AS_OF, rules);
     const item = result.items.find((entry) => entry.kind === 'AVOID_NEW_CREDIT');
@@ -105,8 +121,8 @@ describe('actionPlan (blueprint rev 3, §6)', () => {
   });
 
   it('orders items: PAY_OVERDUE, then REDUCE_UTILIZATION, then AVOID_NEW_CREDIT', () => {
-    const payments: PaymentInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21', status: 'MISSED' }];
-    const result = actionPlan([card({ currentBalancePaise: 90_000n })], payments, true, AS_OF, rules);
+    const obligations: OverdueObligationInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21' }];
+    const result = actionPlan([card({ currentBalancePaise: 90_000n })], obligations, true, AS_OF, rules);
     expect(result.items.map((entry) => entry.kind)).toEqual([
       'PAY_OVERDUE',
       'REDUCE_UTILIZATION',
@@ -122,8 +138,8 @@ describe('actionPlan (blueprint rev 3, §6)', () => {
   });
 
   it('never emits wording that promises a score delta', () => {
-    const payments: PaymentInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21', status: 'LATE_60' }];
-    const result = actionPlan([card({ currentBalancePaise: 95_000n })], payments, true, AS_OF, rules);
+    const obligations: OverdueObligationInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21' }];
+    const result = actionPlan([card({ currentBalancePaise: 95_000n })], obligations, true, AS_OF, rules);
     for (const item of result.items) {
       expect(item.expectedImpact.toLowerCase()).not.toContain('score');
       expect(item.expectedImpact.toLowerCase()).not.toContain('guarantee');
@@ -132,9 +148,9 @@ describe('actionPlan (blueprint rev 3, §6)', () => {
   });
 
   it('is deterministic: same input twice, deep-equal output', () => {
-    const payments: PaymentInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21', status: 'LATE_30' }];
-    const a = actionPlan([card({ currentBalancePaise: 60_000n })], payments, true, AS_OF, rules);
-    const b = actionPlan([card({ currentBalancePaise: 60_000n })], payments, true, AS_OF, rules);
+    const obligations: OverdueObligationInput[] = [{ accountId: 'card-1', dueOn: '2026-11-21' }];
+    const a = actionPlan([card({ currentBalancePaise: 60_000n })], obligations, true, AS_OF, rules);
+    const b = actionPlan([card({ currentBalancePaise: 60_000n })], obligations, true, AS_OF, rules);
     expect(a).toStrictEqual(b);
   });
 

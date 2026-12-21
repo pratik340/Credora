@@ -40,6 +40,26 @@ export interface UtilizationResult {
 const isRevolving = (account: AccountInput): boolean =>
   account.type === 'CREDIT_CARD' || account.type === 'BNPL';
 
+/**
+ * The single validated usable-revolving semantics shared by every consumer
+ * (utilization, action plans): revolving accounts with a valid positive
+ * limit AND a known, non-negative balance. Negative balances are invalid
+ * records (DQ-UTIL-003) and never participate — as numerator, denominator,
+ * per-account ratio, worst-account pick, or pay-down input.
+ */
+export function validatedRevolvingAccounts(accounts: readonly AccountInput[]): AccountInput[] {
+  return accounts.filter(
+    (account) =>
+      isRevolving(account) &&
+      account.creditLimitPaise !== null &&
+      account.creditLimitPaise > 0n &&
+      account.currentBalancePaise !== null &&
+      // Negative balances never reach any aggregate: one invalid record must
+      // not skew totals or pay-down amounts (review fix).
+      account.currentBalancePaise >= 0n,
+  );
+}
+
 export function utilization(
   accounts: readonly AccountInput[],
   rules: EngineRules,
@@ -74,16 +94,7 @@ export function utilization(
     }
   }
 
-  const usable = accounts.filter(
-    (account) =>
-      isRevolving(account) &&
-      account.creditLimitPaise !== null &&
-      account.creditLimitPaise > 0n &&
-      account.currentBalancePaise !== null &&
-      // Negative balances never reach the aggregate: one invalid record must
-      // not shrink the total while perAccount excludes it (review fix).
-      account.currentBalancePaise >= 0n,
-  );
+  const usable = validatedRevolvingAccounts(accounts);
 
   if (usable.length === 0) {
     trace.push({

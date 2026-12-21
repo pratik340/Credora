@@ -1,12 +1,17 @@
 /**
  * Action-plan rules (blueprint rev 3, §6).
  *
- * Priority order: any overdue payment ⇒ PAY_OVERDUE first (priority 1,
- * always). High utilization ⇒ REDUCE_UTILIZATION with the exact pay-down
- * amount in ₹ that reaches the 30% band — paying down balances, never
- * closing cards. Enquiry burst (n ≥ 3) ⇒ AVOID_NEW_CREDIT: space out new
- * applications. The engine NEVER advises closing existing accounts —
+ * Priority order: a declared overdue obligation ⇒ PAY_OVERDUE first
+ * (priority 1, always). High utilization ⇒ REDUCE_UTILIZATION with the exact
+ * pay-down amount in ₹ that reaches the 30% band — paying down balances,
+ * never closing cards. Enquiry burst (n ≥ 3) ⇒ AVOID_NEW_CREDIT: space out
+ * new applications. The engine NEVER advises closing existing accounts —
  * closing an old card shortens credit age and shrinks total limit.
+ *
+ * Current-overdue contract: PAY_OVERDUE consumes ONLY the explicit
+ * OverdueObligationInput[] (obligations still outstanding as of asOf).
+ * Historical PaymentInputs are for payment-history scoring exclusively and
+ * never establish a current overdue obligation.
  *
  * Every item carries plain-language rationale and impact wording
  ("this is the highest-leverage factor on your profile"), never a promised
@@ -14,7 +19,8 @@
  */
 import type { EngineRules } from './rules.js';
 import { safeRatio } from './safe-ratio.js';
-import type { AccountInput, PaymentInput, TraceEntry } from './types.js';
+import { validatedRevolvingAccounts } from './utilization.js';
+import type { AccountInput, OverdueObligationInput, TraceEntry } from './types.js';
 
 export type ActionKind =
   | 'REDUCE_UTILIZATION'
@@ -43,7 +49,7 @@ export interface ActionPlanResult {
 
 export function actionPlan(
   accounts: readonly AccountInput[],
-  payments: readonly PaymentInput[],
+  overdueObligations: readonly OverdueObligationInput[],
   enquiryBurst: boolean,
   asOf: string,
   rules: EngineRules,
@@ -54,21 +60,13 @@ export function actionPlan(
 
   // 1. A currently overdue obligation ⇒ PAY_OVERDUE first, always.
   //
-  // Contract (review fix): a non-ON_TIME payment is a HISTORICAL event when a
-  // later payment on the same account is ON_TIME — the obligation was cured
-  // and payment-history severity scoring already reflects it. An account is
-  // CURRENTLY overdue only when its most recent payment (by due date) is not
-  // ON_TIME. Deterministic, explainable, and independent of input order.
-  const latestPaymentByAccount = new Map<string, PaymentInput>();
-  for (const payment of payments) {
-    const latest = latestPaymentByAccount.get(payment.accountId);
-    if (!latest || payment.dueOn > latest.dueOn) {
-      latestPaymentByAccount.set(payment.accountId, payment);
-    }
-  }
-  const overdueAccountIds = [...latestPaymentByAccount.values()]
-    .filter((payment) => payment.status !== 'ON_TIME')
-    .map((payment) => payment.accountId)
+  // Explicit contract (review fix): PAY_OVERDUE consumes ONLY the
+  // OverdueObligationInput[] the caller declares as still outstanding as of
+  // asOf. Historical PaymentInputs are scoring history exclusively — they
+  // feed payment-history severity and never establish what is owed today;
+  // current status is never inferred from the absence of a later event.
+  const overdueAccountIds = overdueObligations
+    .map((obligation) => obligation.accountId)
     .sort();
   const hasOverdue = overdueAccountIds.length > 0;
   if (hasOverdue) {
@@ -77,25 +75,21 @@ export function actionPlan(
       kind: 'PAY_OVERDUE',
       priority,
       expectedImpact: 'Clearing overdue payments is the highest-leverage step on your profile right now.',
-      rationale: `Your most recent due payment on ${overdueAccountIds.length === 1 ? '1 account is' : overdueAccountIds.length + ' accounts are'} not marked on time. Bringing every account current is always the first action.`,
+      rationale: `You have ${overdueAccountIds.length === 1 ? '1 payment' : overdueAccountIds.length + ' payments'} still owed that is past due. Bringing every account current is always the first action.`,
     });
     trace.push({
       rule: 'ACT-001',
-      message: 'PAY_OVERDUE fires when the most recent due payment on an account (by due date) is not ON_TIME; earlier late events cured by a later on-time payment are historical and do not fire.',
+      message: 'PAY_OVERDUE fires only on explicitly declared overdue obligations that are still outstanding as of asOf; historical late/missed payment events never establish a current overdue obligation.',
       inputs: { currentlyOverdueAccountIds: overdueAccountIds.join(','), asOf },
-      formula: 'for any account: latest payment by dueOn ≠ ON_TIME ⇒ PAY_OVERDUE at priority 1',
+      formula: 'declared overdue obligations > 0 ⇒ PAY_OVERDUE at priority 1',
       output: true,
     });
   }
 
   // 2. High utilization ⇒ REDUCE_UTILIZATION with the exact pay-down to 30%.
-  const revolving = accounts.filter(
-    (account) =>
-      (account.type === 'CREDIT_CARD' || account.type === 'BNPL') &&
-      account.creditLimitPaise !== null &&
-      account.creditLimitPaise > 0n &&
-      account.currentBalancePaise !== null,
-  );
+  // Same validated usable set as utilization() — negative balances are
+  // invalid records (DQ-UTIL-003) and cannot skew ratio or pay-down here.
+  const revolving = validatedRevolvingAccounts(accounts);
   const totalLimit = revolving.reduce((sum, account) => sum + account.creditLimitPaise!, 0n);
   const totalBalance = revolving.reduce((sum, account) => sum + account.currentBalancePaise!, 0n);
   const aggregateRatio = safeRatio(totalBalance, totalLimit);

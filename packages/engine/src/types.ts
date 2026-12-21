@@ -26,6 +26,24 @@ export interface AccountInput {
 
 export type PaymentStatus = 'ON_TIME' | 'LATE_30' | 'LATE_60' | 'LATE_90_PLUS' | 'MISSED';
 
+/**
+ * An overdue obligation that is STILL OUTSTANDING as of the analysis `asOf`
+ * date — the explicit current-overdue contract (blueprint rev 3, §6).
+ *
+ * Historical PaymentInputs are scoring history, never a statement about what
+ * is owed today: a lone late/missed event does not, by itself, mean an
+ * obligation is currently outstanding. Only callers who know the obligation
+ * is genuinely unpaid as of `asOf` (from the profile's current state) pass
+ * it here; actionPlan consumes ONLY this contract for PAY_OVERDUE and never
+ * infers current overdue from payment history.
+ */
+export interface OverdueObligationInput {
+  /** Account carrying the outstanding obligation. */
+  accountId: string;
+  /** ISO date the outstanding obligation fell due. */
+  dueOn: string;
+}
+
 export interface PaymentInput {
   accountId: string;
   /** ISO date the payment was due — drives the 24-month window and recency weight. */
