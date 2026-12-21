@@ -299,9 +299,10 @@ export async function forkProfileTreeTx(
         create: original.actionPlans.map((plan) => ({
           status: plan.status,
           engineVersion: plan.engineVersion,
-          // Preserve the generation timestamp — it anchors the overdue
-          // resolution cutoff when the copied plan's items are resolved.
-          createdAt: plan.createdAt,
+          // Preserve the exact generation timestamp — it anchors the overdue
+          // resolution cutoff when the copied plan's items are resolved. The
+          // copy's own createdAt is the fork moment (DB default).
+          generatedAt: plan.generatedAt,
           items: {
             create: plan.items.map((item) => ({
               kind: item.kind,

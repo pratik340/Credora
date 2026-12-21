@@ -169,11 +169,11 @@ export async function generatePlan(
     // Demo firewall: the fork carries the original's active plan (copied,
     // never regenerated); the new plan then supersedes that copy on the fork
     // in the SAME transaction. The DEMO original is untouched.
-    const { forkId, planId } = await store.forkAndCreatePlan(profile.id, ENGINE_VERSION, items);
+    const { forkId, planId } = await store.forkAndCreatePlan(profile.id, asOf, ENGINE_VERSION, items);
     return { ok: true, value: { planId, profileId: forkId, forked: true, itemCount: items.length } };
   }
 
-  const { planId } = await store.createPlanSuperseding(profile.id, ENGINE_VERSION, items);
+  const { planId } = await store.createPlanSuperseding(profile.id, asOf, ENGINE_VERSION, items);
   return { ok: true, value: { planId, profileId: profile.id, forked: false, itemCount: items.length } };
 }
 
@@ -187,8 +187,9 @@ export async function generatePlan(
  * The completion → next-analysis contract (locked decision 5), documented on
  * generatePlan: marking a PAY_OVERDUE item DONE sets resolvedAt on the
  * underlying outstanding MISSED payments — due on or before the plan's
- * generation time, still unresolved — in the SAME transaction, so the next
- * generation stops flagging them. SKIPPED resolves nothing. Any other kind
+ * persisted generatedAt (the exact asOf generatePlan derived it with), still
+ * unresolved — in the SAME transaction, so the next generation stops
+ * flagging them. SKIPPED resolves nothing. Any other kind
  * changes no data; REDUCE_UTILIZATION completion reaches the next analysis
  * only through balances the user actually edits.
  */

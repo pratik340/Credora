@@ -177,6 +177,10 @@ model ActionPlan {
   profile       CreditProfile @relation(fields: [profileId], references: [id])
   status        PlanStatus // SUGGESTED | IN_PROGRESS | COMPLETED | DISMISSED
   engineVersion String
+  // The exact asOf instant the generation service used to derive this plan.
+  // Anchors the PAY_OVERDUE resolution cutoff — NOT createdAt, which is when
+  // the row was persisted and can be later than asOf.
+  generatedAt   DateTime
   createdAt     DateTime      @default(now())
 
   items ActionItem[]

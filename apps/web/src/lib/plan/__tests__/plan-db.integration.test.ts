@@ -46,10 +46,10 @@ database('PostgreSQL integration — plan store concurrency and atomicity', () =
     await prisma.user.deleteMany({});
   });
 
-  async function seedProfileWithCard(): Promise<{ profileId: string; cardId: string }> {
+  async function seedProfileWithCard(source: 'USER_ENTERED' | 'DEMO' = 'USER_ENTERED'): Promise<{ profileId: string; cardId: string }> {
     const user = await prisma.user.create({ data: { email: `plan-${Date.now()}-${Math.random()}@credora-test.example`, passwordHash: 'seed-hash' } });
     const profile = await prisma.creditProfile.create({
-      data: { userId: user.id, source: 'USER_ENTERED', isCurrent: true, score: 720, scoreBand: 'GOOD' },
+      data: { userId: user.id, source, isCurrent: true, score: 720, scoreBand: 'GOOD' },
     });
     const card = await prisma.account.create({
       data: {
@@ -71,8 +71,8 @@ database('PostgreSQL integration — plan store concurrency and atomicity', () =
   }
 
   /** Creates the two-item plan and returns its id, failing the test if nothing was created. */
-  async function createPlanOrThrow(profileId: string): Promise<string> {
-    const { planId } = await store.createPlanSuperseding(profileId, ENGINE_VERSION, overdueItems());
+  async function createPlanOrThrow(profileId: string, generatedAt = new Date()): Promise<string> {
+    const { planId } = await store.createPlanSuperseding(profileId, generatedAt, ENGINE_VERSION, overdueItems());
     if (planId === null) throw new Error('expected a persisted plan');
     return planId;
   }
@@ -88,8 +88,8 @@ database('PostgreSQL integration — plan store concurrency and atomicity', () =
     const { profileId } = await seedProfileWithCard();
 
     const [a, b] = await Promise.all([
-      store.createPlanSuperseding(profileId, ENGINE_VERSION, overdueItems()),
-      store.createPlanSuperseding(profileId, ENGINE_VERSION, overdueItems()),
+      store.createPlanSuperseding(profileId, new Date(), ENGINE_VERSION, overdueItems()),
+      store.createPlanSuperseding(profileId, new Date(), ENGINE_VERSION, overdueItems()),
     ]);
 
     expect(a.planId).not.toBeNull();
@@ -173,14 +173,68 @@ database('PostgreSQL integration — plan store concurrency and atomicity', () =
 
   it('an empty generation supersedes: prior active plans dismissed, nothing created', async () => {
     const { profileId } = await seedProfileWithCard();
-    await store.createPlanSuperseding(profileId, ENGINE_VERSION, overdueItems());
+    await store.createPlanSuperseding(profileId, new Date(), ENGINE_VERSION, overdueItems());
 
-    const { planId } = await store.createPlanSuperseding(profileId, ENGINE_VERSION, []);
+    const { planId } = await store.createPlanSuperseding(profileId, new Date(), ENGINE_VERSION, []);
 
     expect(planId).toBeNull();
     const all = await prisma.actionPlan.findMany({ where: { profileId } });
     expect(all.every((plan) => plan.status === 'DISMISSED')).toBe(true);
     const active = all.filter((plan) => plan.status === 'SUGGESTED' || plan.status === 'IN_PROGRESS');
     expect(active).toHaveLength(0);
+  });
+
+  it('resolves by the persisted generatedAt — a payment due after asOf but before record creation is NOT resolved', async () => {
+    // generatedAt (asOf) = 2026-12-15; the plan row is created at the real
+    // current time — later. The 2026-12-20 payment sits between the two: it
+    // was eligible under a createdAt cutoff, never under the plan's asOf.
+    const asOf = new Date('2026-12-15T10:00:00Z');
+    const { profileId, cardId } = await seedProfileWithCard();
+    await seedMISSED(cardId, new Date('2026-12-01')); // ≤ asOf — outstanding at generation
+    await seedMISSED(cardId, new Date('2026-12-20')); // > asOf — after generation
+    const planId = await createPlanOrThrow(profileId, asOf);
+
+    const plan = await prisma.actionPlan.findUnique({ where: { id: planId } });
+    expect(plan?.generatedAt.getTime()).toBe(asOf.getTime()); // persisted exactly
+    expect(plan!.createdAt.getTime()).toBeGreaterThan(asOf.getTime()); // the two clocks genuinely differ
+
+    const item = (await prisma.actionItem.findFirst({ where: { planId, kind: 'PAY_OVERDUE' } }))!;
+    const outcome = await store.transitionItem(item.id, 'DONE', new Date('2026-12-22T11:00:00Z'), true);
+    expect(outcome.ok && outcome.resolvedPayments === 1).toBe(true); // only the ≤ asOf payment
+
+    const payments = await prisma.payment.findMany({ where: { accountId: cardId }, orderBy: { dueOn: 'asc' } });
+    expect(payments[0]!.resolvedAt?.getTime()).toBe(new Date('2026-12-22T11:00:00Z').getTime()); // due 12-01 ≤ asOf
+    expect(payments[1]!.resolvedAt).toBeNull(); // due 12-20 > asOf — left for the next plan
+    expect(payments.every((payment) => payment.status === 'MISSED')).toBe(true); // status history preserved
+  });
+
+  it('a DEMO fork preserves the plan’s generatedAt and resolution on the fork uses it', async () => {
+    const asOf = new Date('2026-12-15T10:00:00Z');
+    const { profileId, cardId } = await seedProfileWithCard('DEMO');
+    await seedMISSED(cardId, new Date('2026-12-01'));
+    await seedMISSED(cardId, new Date('2026-12-20'));
+    const planId = await createPlanOrThrow(profileId, asOf);
+
+    const item = (await prisma.actionItem.findFirst({ where: { planId, kind: 'PAY_OVERDUE' } }))!;
+    const { forkId, outcome } = await store.forkAndTransitionItem(
+      profileId,
+      item.id,
+      'DONE',
+      new Date('2026-12-22T11:00:00Z'),
+      true,
+    );
+    expect(outcome.ok && outcome.resolvedPayments === 1).toBe(true);
+
+    // The fork's copied plan carries the EXACT generation timestamp.
+    const forkPlan = await prisma.actionPlan.findFirst({ where: { profileId: forkId, status: 'IN_PROGRESS' } });
+    expect(forkPlan?.generatedAt.getTime()).toBe(asOf.getTime());
+
+    // Resolution landed on the fork's payment copies only — the DEMO
+    // original's data is untouched.
+    const forkPayments = await prisma.payment.findMany({ where: { account: { profileId: forkId } }, orderBy: { dueOn: 'asc' } });
+    expect(forkPayments[0]!.resolvedAt?.getTime()).toBe(new Date('2026-12-22T11:00:00Z').getTime()); // ≤ asOf
+    expect(forkPayments[1]!.resolvedAt).toBeNull(); // > asOf
+    const originalPayments = await prisma.payment.findMany({ where: { account: { profileId } } });
+    expect(originalPayments.every((payment) => payment.resolvedAt === null)).toBe(true);
   });
 });

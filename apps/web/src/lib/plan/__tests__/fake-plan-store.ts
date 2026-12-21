@@ -87,13 +87,14 @@ export class InMemoryPlanStore implements PlanStore {
 
   async createPlanSuperseding(
     profileId: string,
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
   ): Promise<{ planId: string | null }> {
     return this.serialized(async () => {
       this.dismissActivePlans(profileId);
       if (items.length === 0) return { planId: null };
-      return { planId: this.createPlan(profileId, engineVersion, items, 'SUGGESTED', new Date()).id };
+      return { planId: this.createPlan(profileId, generatedAt, engineVersion, items, 'SUGGESTED').id };
     });
   }
 
@@ -124,6 +125,7 @@ export class InMemoryPlanStore implements PlanStore {
 
   async forkAndCreatePlan(
     profileId: string,
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
   ): Promise<{ forkId: string; planId: string | null }> {
@@ -134,7 +136,7 @@ export class InMemoryPlanStore implements PlanStore {
       this.copyActivePlan(profileId, forkId);
       this.dismissActivePlans(forkId);
       if (items.length === 0) return { forkId, planId: null };
-      return { forkId, planId: this.createPlan(forkId, engineVersion, items, 'SUGGESTED', new Date()).id };
+      return { forkId, planId: this.createPlan(forkId, generatedAt, engineVersion, items, 'SUGGESTED').id };
     });
   }
 
@@ -202,7 +204,7 @@ export class InMemoryPlanStore implements PlanStore {
       const profile = this.profiles.profiles.get(plan.profileId);
       for (const account of profile?.accounts ?? []) {
         for (const payment of account.payments) {
-          if (payment.status === 'MISSED' && payment.resolvedAt === null && payment.dueOn.getTime() <= plan.createdAt.getTime()) {
+          if (payment.status === 'MISSED' && payment.resolvedAt === null && payment.dueOn.getTime() <= plan.generatedAt.getTime()) {
             payment.resolvedAt = resolvedAt;
             resolvedPayments += 1;
           }
@@ -224,10 +226,10 @@ export class InMemoryPlanStore implements PlanStore {
 
   private createPlan(
     profileId: string,
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
     status: PlanRow['status'],
-    createdAt: Date,
   ): PlanRow {
     const planId = this.id();
     const plan: PlanRow = {
@@ -235,7 +237,8 @@ export class InMemoryPlanStore implements PlanStore {
       profileId,
       status,
       engineVersion,
-      createdAt,
+      generatedAt,
+      createdAt: new Date(),
       items: items.map((item) => ({
         id: this.id(),
         planId,
@@ -269,7 +272,10 @@ export class InMemoryPlanStore implements PlanStore {
       ...structuredClone(active),
       id: planId,
       profileId: forkId,
-      createdAt: active.createdAt,
+      // Mirrors forkProfileTreeTx: the copy's generatedAt is preserved (it
+      // anchors resolution); its createdAt is the fork moment.
+      generatedAt: active.generatedAt,
+      createdAt: new Date(),
       items: active.items.map((item) => ({ ...structuredClone(item), id: this.id(), planId })),
     };
     this.plans.set(planId, copied);

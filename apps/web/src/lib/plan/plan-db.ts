@@ -68,6 +68,8 @@ export interface PlanStore {
    */
   createPlanSuperseding(
     profileId: string,
+    /** The exact asOf the generation service used to derive the items — persisted as generatedAt. */
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
   ): Promise<{ planId: string | null }>;
@@ -94,6 +96,8 @@ export interface PlanStore {
    */
   forkAndCreatePlan(
     profileId: string,
+    /** The exact asOf the generation service used — persisted as the fork's new plan's generatedAt. */
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
   ): Promise<{ forkId: string; planId: string | null }>;
@@ -121,6 +125,7 @@ function toPlanRow(plan: PrismaPlanWithItems): PlanRow {
     profileId: plan.profileId,
     status: plan.status as PlanStatus,
     engineVersion: plan.engineVersion,
+    generatedAt: plan.generatedAt,
     createdAt: plan.createdAt,
     items: plan.items.map((item) => ({
       id: item.id,
@@ -160,6 +165,7 @@ function itemsToPrisma(items: NewPlanItem[]) {
 export async function createPlanSupersedingInTx(
   tx: Prisma.TransactionClient,
   profileId: string,
+  generatedAt: Date,
   engineVersion: string,
   items: NewPlanItem[],
 ): Promise<{ planId: string | null }> {
@@ -180,6 +186,7 @@ export async function createPlanSupersedingInTx(
       profileId,
       engineVersion,
       status: 'SUGGESTED',
+      generatedAt,
       items: { create: itemsToPrisma(items) },
     },
     include: planInclude,
@@ -205,7 +212,7 @@ export async function transitionItemInTx(
     select: {
       kind: true,
       planId: true,
-      plan: { select: { id: true, profileId: true, createdAt: true, status: true } },
+      plan: { select: { id: true, profileId: true, generatedAt: true, status: true } },
     },
   });
   if (!item) return { ok: false, code: 'ITEM_NOT_FOUND' };
@@ -234,11 +241,12 @@ export async function transitionItemInTx(
 
   // Completion → next analysis (locked decision 5): marking a PAY_OVERDUE
   // item DONE sets resolvedAt explicitly on the outstanding MISSED payments
-  // the plan was generated from — due on or before the plan's generation
-  // time (createdAt anchors the generation-time asOf), still unresolved.
-  // Historical payment STATUS is never rewritten, and obligations that fell
-  // due AFTER generation are left for the next plan to flag. SKIPPED never
-  // resolves anything — the user declined the action, the debt remains.
+  // the plan was generated from — due on or before the plan's persisted
+  // generatedAt (the exact asOf the generation service derived it with, NOT
+  // the row's createdAt, which can be later), still unresolved. Historical
+  // payment STATUS is never rewritten, and obligations that fell due AFTER
+  // generation are left for the next plan to flag. SKIPPED never resolves
+  // anything — the user declined the action, the debt remains.
   let resolvedPayments = 0;
   if (resolveOverduePayments) {
     const result = await tx.payment.updateMany({
@@ -246,7 +254,7 @@ export async function transitionItemInTx(
         account: { profileId: item.plan.profileId },
         status: 'MISSED',
         resolvedAt: null,
-        dueOn: { lte: item.plan.createdAt },
+        dueOn: { lte: item.plan.generatedAt },
       },
       data: { resolvedAt },
     });
@@ -323,10 +331,11 @@ export class PrismaPlanStore implements PlanStore {
 
   async createPlanSuperseding(
     profileId: string,
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
   ): Promise<{ planId: string | null }> {
-    return this.prisma.$transaction((tx) => createPlanSupersedingInTx(tx, profileId, engineVersion, items));
+    return this.prisma.$transaction((tx) => createPlanSupersedingInTx(tx, profileId, generatedAt, engineVersion, items));
   }
 
   async transitionItem(
@@ -350,12 +359,13 @@ export class PrismaPlanStore implements PlanStore {
 
   async forkAndCreatePlan(
     profileId: string,
+    generatedAt: Date,
     engineVersion: string,
     items: NewPlanItem[],
   ): Promise<{ forkId: string; planId: string | null }> {
     return this.prisma.$transaction(async (tx) => {
       const { forkId } = await forkProfileTreeTx(tx, profileId, null, null);
-      const created = await createPlanSupersedingInTx(tx, forkId, engineVersion, items);
+      const created = await createPlanSupersedingInTx(tx, forkId, generatedAt, engineVersion, items);
       return { forkId, planId: created.planId };
     });
   }

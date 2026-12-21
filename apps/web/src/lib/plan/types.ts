@@ -41,6 +41,9 @@ export interface PlanRow {
   status: PlanStatus;
   /** Pins which engine rule set generated the plan. */
   engineVersion: string;
+  /** The exact asOf instant the generation service used — anchors the PAY_OVERDUE resolution cutoff. */
+  generatedAt: Date;
+  /** When the record was persisted; can be later than generatedAt. Never used as a derivation cutoff. */
   createdAt: Date;
   /** Ordered by priority ascending. */
   items: PlanItemRow[];

@@ -75,6 +75,7 @@ function seedPlan(profileId: string, status: PlanRow['status'], items: Partial<P
     profileId,
     status,
     engineVersion: ENGINE_VERSION,
+    generatedAt: new Date('2026-12-10T09:00:00Z'),
     createdAt: new Date('2026-12-10T09:00:00Z'),
     items: items.map((item) => ({
       id: `item_seed_${++seededItemCounter}`,
@@ -440,6 +441,47 @@ describe('completion → next analysis (locked decision 5)', () => {
     expect(next.items.some((item) => item.kind === 'PAY_OVERDUE')).toBe(true);
   });
 
+  it('persists the exact generation asOf as generatedAt — never conflated with record creation', async () => {
+    const profile = seedProfile(userA);
+    const generationAsOf = new Date('2026-12-01T08:00:00Z');
+    await generatePlan(store, userA, profile, generationAsOf);
+
+    const plan = (await store.findActivePlan(profile.id))!;
+    // The persisted generatedAt is exactly the asOf the service derived with;
+    // createdAt is the record-creation clock — a different instant.
+    expect(plan.generatedAt.getTime()).toBe(generationAsOf.getTime());
+    expect(plan.createdAt.getTime()).not.toBe(generationAsOf.getTime());
+  });
+
+  it('resolution uses generatedAt: a payment due after asOf but before record creation is NOT resolved', async () => {
+    const profile = seedProfile(userA);
+    // generatedAt = 2026-12-01; the fake's record-creation clock is the real
+    // current time (weeks later). A payment due between the two is eligible
+    // under a createdAt cutoff but NOT under the plan's actual asOf.
+    const generationAsOf = new Date('2026-12-01T08:00:00Z');
+    const account = profileStore.profiles.get(profile.id)!.accounts[0]!;
+    account.payments.push({
+      id: 'payment_after_asof',
+      accountId: account.id,
+      dueOn: new Date('2026-12-10'),
+      status: 'MISSED',
+      daysLate: 0,
+      amountPaise: null,
+      reportedOn: null,
+      resolvedAt: null,
+    });
+
+    await generatePlan(store, userA, profile, generationAsOf);
+    const plan = (await store.findActivePlan(profile.id))!;
+    expect(plan.createdAt.getTime()).toBeGreaterThan(new Date('2026-12-10').getTime()); // record created after the payment fell due
+    const overdueItem = plan.items.find((item) => item.kind === 'PAY_OVERDUE')!;
+
+    const result = await transitionItem(store, userA, overdueItem.id, 'DONE', now);
+    expect(result.ok && result.value.resolvedPaymentCount === 1).toBe(true); // only the ≤ asOf payment
+    expect(account.payments[1]!.resolvedAt).toBeNull(); // due after asOf — left for the next plan
+    expect(account.payments[0]!.resolvedAt?.getTime()).toBe(now.getTime()); // the generation-time obligation
+  });
+
   it('SKIPPED never resolves anything — the obligation stays outstanding', async () => {
     const profile = seedProfile(userA);
     await generateFor(profile);
@@ -530,7 +572,10 @@ describe('DEMO isolation — fork, never regenerate', () => {
     expect(fork.isCurrent).toBe(true);
     const forkPlan = (await store.findActivePlan(fork.id))!;
     expect(forkPlan.id).not.toBe(demoPlan.id);
-    expect(forkPlan.createdAt.getTime()).toBe(demoPlan.createdAt.getTime()); // generation anchor preserved
+    // The copy preserves the plan's generatedAt (the resolution anchor) — its
+    // own createdAt is the fork moment, a new record's creation time.
+    expect(forkPlan.generatedAt.getTime()).toBe(demoPlan.generatedAt.getTime());
+    expect(forkPlan.createdAt.getTime()).not.toBe(demoPlan.createdAt.getTime());
     expect(forkPlan.items.find((item) => item.kind === 'PAY_OVERDUE')!.status).toBe('DONE');
     expect(forkPlan.items.find((item) => item.kind === 'REDUCE_UTILIZATION')!.status).toBe('PENDING'); // progress carried
     expect(fork.accounts[0]!.payments[0]!.resolvedAt?.getTime()).toBe(now.getTime());
