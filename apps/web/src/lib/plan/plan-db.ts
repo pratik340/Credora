@@ -31,6 +31,7 @@ export type ItemTransitionOutcome =
       ok: true;
       itemId: string;
       planId: string;
+      status: ItemResolution;
       planStatus: PlanStatus;
       resolvedAt: Date;
       /** MISSED payments whose resolvedAt was set (only when resolving PAY_OVERDUE obligations). */
@@ -262,7 +263,7 @@ export async function transitionItemInTx(
     pendingCount === 0 ? 'COMPLETED' : item.plan.status === 'SUGGESTED' ? 'IN_PROGRESS' : (item.plan.status as PlanStatus);
   await tx.actionPlan.update({ where: { id: item.planId }, data: { status: planStatus } });
 
-  return { ok: true, itemId, planId: item.planId, planStatus, resolvedAt, resolvedPayments };
+  return { ok: true, itemId, planId: item.planId, status: resolution, planStatus, resolvedAt, resolvedPayments };
 }
 
 export class PrismaPlanStore implements PlanStore {

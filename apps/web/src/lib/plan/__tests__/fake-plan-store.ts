@@ -213,7 +213,7 @@ export class InMemoryPlanStore implements PlanStore {
     const pending = plan.items.filter((candidate) => candidate.status === 'PENDING').length;
     plan.status = pending === 0 ? 'COMPLETED' : plan.status === 'SUGGESTED' ? 'IN_PROGRESS' : plan.status;
 
-    return { ok: true, itemId, planId: plan.id, planStatus: plan.status, resolvedAt, resolvedPayments };
+    return { ok: true, itemId, planId: plan.id, status: resolution, planStatus: plan.status, resolvedAt, resolvedPayments };
   }
 
   private dismissActivePlans(profileId: string): void {
