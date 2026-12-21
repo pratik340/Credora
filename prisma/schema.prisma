@@ -126,6 +126,11 @@ model Payment {
   daysLate   Int           @default(0)
   amountPaise BigInt?
   reportedOn DateTime?
+  // Explicit outstanding-obligation resolution (locked decision 1): a MISSED
+  // payment with resolvedAt = null and dueOn <= asOf is an outstanding
+  // obligation. Later payments never imply resolution — resolvedAt is set
+  // explicitly (plan service when a PAY_OVERDUE item is marked DONE).
+  resolvedAt DateTime?
 
   @@index([accountId, dueOn])
 }
@@ -188,7 +193,14 @@ model ActionItem {
   expectedImpact String // leverage wording — NEVER a promised score delta
   rationale     String // the deterministic rule, in plain language
   status        ItemStatus // PENDING | DONE | SKIPPED
+  // doneAt is superseded by resolvedAt (the single resolution timestamp for
+  // DONE and SKIPPED alike) and is never written by P3a code. Kept until the
+  // P3a review decides its removal — dropping it was outside the approved
+  // migration scope.
   doneAt        DateTime?
+  resolvedAt    DateTime? // when the item was resolved (DONE or SKIPPED)
+  payDownPaise  BigInt? // exact paise pay-down when kind = REDUCE_UTILIZATION
+  ruleId        String? // engine trace rule that produced this item (e.g. ACT-002)
 
   @@index([planId, status])
 }
