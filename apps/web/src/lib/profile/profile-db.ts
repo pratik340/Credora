@@ -38,6 +38,17 @@ export interface ProfileStore {
    * pointer flips so exactly one live profile exists.
    */
   forkProfileTree(profileId: string, basics: ProfileBasics): Promise<string>;
+  /**
+   * Demo-firewall write paths: fork the tree (carrying the original's own
+   * basics unchanged) and attach the new record to the fork — ONE transaction
+   * each, so the fork and the write are atomic. Used when the write target
+   * profile is DEMO; the original's content is never touched. Payment entry
+   * lands on the fork's copy of the given account, inside the same
+   * transaction. Each returns the fork's profile id.
+   */
+  forkAndAddAccount(profileId: string, data: NewAccount): Promise<string>;
+  forkAndAddEnquiry(profileId: string, data: NewEnquiry): Promise<string>;
+  forkAndAddPayment(accountId: string, data: NewPayment): Promise<string>;
   addAccount(profileId: string, data: NewAccount): Promise<void>;
   addPayment(accountId: string, data: NewPayment): Promise<void>;
   addEnquiry(profileId: string, data: NewEnquiry): Promise<void>;
@@ -187,8 +198,27 @@ export class PrismaProfileStore implements ProfileStore {
     await this.prisma.creditProfile.update({ where: { id: profileId }, data: basicsToPrisma(basics) });
   }
 
-  async forkProfileTree(profileId: string, basics: ProfileBasics): Promise<string> {
-    const [fork] = await this.prisma.$transaction(async (tx) => {
+  /**
+   * The one fork implementation. Everything happens in ONE transaction: read
+   * the original with its full tree, flip only its isCurrent pointer, create
+   * the USER_ENTERED fork with the copied tree — and, when `attachment` is
+   * given, the new record is created inline on the fork (a payment appends to
+   * its account's copy), so fork + write are atomic by construction.
+   *
+   * `basics === null` carries the original's own basics unchanged (entry-path
+   * forks must not alter score/income); a ProfileBasics value applies edits
+   * (the demo-edit fork from the profile form).
+   */
+  private async forkTree(
+    profileId: string,
+    basics: ProfileBasics | null,
+    attachment:
+      | { kind: 'account'; data: NewAccount }
+      | { kind: 'enquiry'; data: NewEnquiry }
+      | { kind: 'payment'; accountId: string; data: NewPayment }
+      | null,
+  ): Promise<string> {
+    const [forkId] = await this.prisma.$transaction(async (tx) => {
       const original = await tx.creditProfile.findUnique({
         where: { id: profileId },
         include: profileInclude,
@@ -203,7 +233,14 @@ export class PrismaProfileStore implements ProfileStore {
           userId: original.userId,
           source: 'USER_ENTERED',
           isCurrent: true,
-          ...basicsToPrisma(basics),
+          ...(basics === null
+            ? {
+                score: original.score,
+                scoreBand: original.scoreBand,
+                isThinFile: original.isThinFile,
+                monthlyIncomePaise: original.monthlyIncomePaise,
+              }
+            : basicsToPrisma(basics)),
           accounts: {
             create: original.accounts.map((account) => ({
               type: account.type,
@@ -216,28 +253,85 @@ export class PrismaProfileStore implements ProfileStore {
               status: account.status,
               statusChangedOn: account.statusChangedOn,
               payments: {
-                create: account.payments.map((payment) => ({
-                  dueOn: payment.dueOn,
-                  status: payment.status,
-                  daysLate: payment.daysLate,
-                  amountPaise: payment.amountPaise,
-                  reportedOn: payment.reportedOn,
-                })),
+                create: [
+                  ...account.payments.map((payment) => ({
+                    dueOn: payment.dueOn,
+                    status: payment.status,
+                    daysLate: payment.daysLate,
+                    amountPaise: payment.amountPaise,
+                    reportedOn: payment.reportedOn,
+                  })),
+                  // Entry-path fork: the new payment rides along on its
+                  // account's copy inside the same transaction.
+                  ...(attachment?.kind === 'payment' && account.id === attachment.accountId
+                    ? [
+                        {
+                          dueOn: attachment.data.dueOn,
+                          status: attachment.data.status,
+                          daysLate: attachment.data.daysLate,
+                          amountPaise: attachment.data.amountPaise,
+                        },
+                      ]
+                    : []),
+                ],
               },
             })),
+            ...(attachment?.kind === 'account'
+              ? [
+                  {
+                    type: attachment.data.type,
+                    lender: attachment.data.lender,
+                    creditLimitPaise: attachment.data.creditLimitPaise,
+                    currentBalancePaise: attachment.data.currentBalancePaise,
+                    openedOn: attachment.data.openedOn,
+                    tenureMonths: attachment.data.tenureMonths,
+                    monthlyEmiPaise: attachment.data.monthlyEmiPaise,
+                    status: attachment.data.status,
+                  },
+                ]
+              : []),
           },
           enquiries: {
-            create: original.enquiries.map((enquiry) => ({
-              requestedOn: enquiry.requestedOn,
-              purpose: enquiry.purpose,
-              lender: enquiry.lender,
-            })),
+            create: [
+              ...original.enquiries.map((enquiry) => ({
+                requestedOn: enquiry.requestedOn,
+                purpose: enquiry.purpose,
+                lender: enquiry.lender,
+              })),
+              ...(attachment?.kind === 'enquiry'
+                ? [
+                    {
+                      requestedOn: attachment.data.requestedOn,
+                      purpose: attachment.data.purpose,
+                      lender: attachment.data.lender,
+                    },
+                  ]
+                : []),
+            ],
           },
         },
       });
       return [forked.id] as const;
     });
-    return fork;
+    return forkId;
+  }
+
+  async forkProfileTree(profileId: string, basics: ProfileBasics): Promise<string> {
+    return this.forkTree(profileId, basics, null);
+  }
+
+  async forkAndAddAccount(profileId: string, data: NewAccount): Promise<string> {
+    return this.forkTree(profileId, null, { kind: 'account', data });
+  }
+
+  async forkAndAddEnquiry(profileId: string, data: NewEnquiry): Promise<string> {
+    return this.forkTree(profileId, null, { kind: 'enquiry', data });
+  }
+
+  async forkAndAddPayment(accountId: string, data: NewPayment): Promise<string> {
+    const owner = await this.findAccountOwner(accountId);
+    if (!owner) throw new Error('Account to fork a payment for not found');
+    return this.forkTree(owner.profileId, null, { kind: 'payment', accountId, data });
   }
 
   async addAccount(profileId: string, data: NewAccount): Promise<void> {

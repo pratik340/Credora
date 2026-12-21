@@ -141,7 +141,12 @@ export async function addAccountAction(input: {
   };
   const result = await addAccountToProfile(profileStore(), userId, data);
   if (!result.ok) return { ok: false, error: errorText(result.code) };
-  return { ok: true, message: 'Account added.' };
+  return {
+    ok: true,
+    message: result.value.forked
+      ? 'Account added to your own copy — the sample profile stays unchanged.'
+      : 'Account added.',
+  };
 }
 
 export async function addPaymentAction(input: {
@@ -165,7 +170,12 @@ export async function addPaymentAction(input: {
   };
   const result = await addPaymentToAccount(profileStore(), userId, parsed.data.accountId, data);
   if (!result.ok) return { ok: false, error: errorText(result.code) };
-  return { ok: true, message: 'Payment recorded.' };
+  return {
+    ok: true,
+    message: result.value.forked
+      ? 'Payment recorded on your own copy — the sample profile stays unchanged.'
+      : 'Payment recorded.',
+  };
 }
 
 export async function addEnquiryAction(input: {

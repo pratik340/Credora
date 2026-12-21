@@ -68,11 +68,18 @@ export async function addAccountToProfile(
   store: ProfileStore,
   userId: string,
   data: NewAccount,
-): Promise<ServiceResult<{ profileId: string }>> {
-  const profile = await store.findCurrentProfile(userId);
-  if (!profile) return { ok: false, code: 'NOT_FOUND' };
-  await store.addAccount(profile.id, data);
-  return { ok: true, value: { profileId: profile.id } };
+): Promise<ServiceResult<{ profileId: string; forked: boolean }>> {
+  const current = await store.findCurrentProfile(userId);
+  if (!current) return { ok: false, code: 'NOT_FOUND' };
+  if (current.userId !== userId) return { ok: false, code: 'FORBIDDEN' };
+
+  // Demo firewall: entry on a DEMO profile forks to a USER_ENTERED copy
+  // (fork + write in one transaction) instead of mutating the sample.
+  if (current.source === 'DEMO') {
+    return { ok: true, value: { profileId: await store.forkAndAddAccount(current.id, data), forked: true } };
+  }
+  await store.addAccount(current.id, data);
+  return { ok: true, value: { profileId: current.id, forked: false } };
 }
 
 export async function addPaymentToAccount(
@@ -80,21 +87,35 @@ export async function addPaymentToAccount(
   userId: string,
   accountId: string,
   data: NewPayment,
-): Promise<ServiceResult<{ accountId: string }>> {
+): Promise<ServiceResult<{ accountId: string; profileId: string; forked: boolean }>> {
   const owner = await store.findAccountOwner(accountId);
   if (!owner) return { ok: false, code: 'NOT_FOUND' };
   if (owner.userId !== userId) return { ok: false, code: 'FORBIDDEN' };
+  const owning = await store.findProfile(owner.profileId);
+  if (!owning) return { ok: false, code: 'NOT_FOUND' };
+
+  if (owning.source === 'DEMO') {
+    // Fork + write atomically: the payment lands on the fork's copy of the
+    // account; the DEMO original keeps its tree untouched.
+    const forkId = await store.forkAndAddPayment(accountId, data);
+    return { ok: true, value: { accountId, profileId: forkId, forked: true } };
+  }
   await store.addPayment(accountId, data);
-  return { ok: true, value: { accountId } };
+  return { ok: true, value: { accountId, profileId: owning.id, forked: false } };
 }
 
 export async function addEnquiryToProfile(
   store: ProfileStore,
   userId: string,
   data: NewEnquiry,
-): Promise<ServiceResult<{ profileId: string }>> {
-  const profile = await store.findCurrentProfile(userId);
-  if (!profile) return { ok: false, code: 'NOT_FOUND' };
-  await store.addEnquiry(profile.id, data);
-  return { ok: true, value: { profileId: profile.id } };
+): Promise<ServiceResult<{ profileId: string; forked: boolean }>> {
+  const current = await store.findCurrentProfile(userId);
+  if (!current) return { ok: false, code: 'NOT_FOUND' };
+  if (current.userId !== userId) return { ok: false, code: 'FORBIDDEN' };
+
+  if (current.source === 'DEMO') {
+    return { ok: true, value: { profileId: await store.forkAndAddEnquiry(current.id, data), forked: true } };
+  }
+  await store.addEnquiry(current.id, data);
+  return { ok: true, value: { profileId: current.id, forked: false } };
 }

@@ -31,8 +31,9 @@ export default async function AccountsPage() {
         <>
           <DemoBanner />
           <p className="field-hint">
-            Entries made here are added to your own copy when you save profile changes on the
-            Profile page — the sample profile itself stays unchanged.
+            Saving anything here — an account, a payment, or an enquiry — creates your own copy of
+            the sample data and adds the entry to that copy. The sample profile itself stays
+            unchanged.
           </p>
         </>
       ) : null}
