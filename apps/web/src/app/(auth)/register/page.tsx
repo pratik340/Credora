@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuthCard } from '@/components/auth/AuthCard';
 import { FormField } from '@/components/auth/FormField';
 import { Alert, SubmitButton } from '@/components/auth/SubmitButton';
@@ -27,9 +27,18 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const { isPending, result, run } = useAuthAction();
+  // Credential-in-URL guard: this form only works under React (server
+  // action), so its controls stay DISABLED until hydration completes.
+  // Pre-hydration the SSR markup has no enabled submit control, so a native
+  // submission (Enter key, autofill) can never send credentials anywhere —
+  // the historic GET /register?email=…&password=… leak is unreachable.
+  const [isReady, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Defense in depth for anything that slips past the disabled controls.
+    if (!isReady) return;
     const errors = validate(email, password);
     setFieldErrors(errors);
     if (errors.email || errors.password) return;
@@ -62,7 +71,7 @@ export default function RegisterPage() {
             onChange={setEmail}
             error={fieldErrors.email}
             autoComplete="email"
-            disabled={isPending}
+            disabled={isPending || !isReady}
           />
           <FormField
             id="password"
@@ -73,9 +82,9 @@ export default function RegisterPage() {
             error={fieldErrors.password}
             hint="At least 8 characters, with a letter and a number."
             autoComplete="new-password"
-            disabled={isPending}
+            disabled={isPending || !isReady}
           />
-          <SubmitButton isPending={isPending} pendingLabel="Creating account…">
+          <SubmitButton isPending={isPending} pendingLabel="Creating account…" disabled={!isReady}>
             Create account
           </SubmitButton>
         </form>

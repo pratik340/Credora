@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 import RegisterPage from '@/app/(auth)/register/page';
 import LoginPage from '@/app/(auth)/login/page';
 import { ForgotPasswordPanel } from '@/components/auth/ForgotPasswordPanel';
@@ -142,6 +143,69 @@ describe('login form', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/valid email/i);
     expect(mockedSignIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('pre-hydration credential-in-URL guard', () => {
+  // Server HTML is exactly what a browser holds before React hydrates. The
+  // forms have no explicit method/action, so a native submission would default
+  // to GET with credentials in the URL. The guard keeps every control disabled
+  // in that markup, so no enabled control exists to submit — and after
+  // hydration the same submit path runs through preventDefault + next-auth
+  // POST (never the URL).
+  const expectNoEnabledCredentialsControl = (html: string) => {
+    const submit = html.match(/<button[^>]*type="submit"[^>]*>/);
+    expect(submit).not.toBeNull();
+    expect(submit?.[0]).toContain('disabled');
+
+    const inputs = html.match(/<input[^>]*>/g) ?? [];
+    expect(inputs.length).toBe(2); // email + password are the only inputs
+    for (const input of inputs) expect(input).toContain('disabled');
+  };
+
+  it('login: the pre-hydration markup cannot submit credentials natively', () => {
+    expectNoEnabledCredentialsControl(renderToStaticMarkup(<LoginPage />));
+  });
+
+  it('register: the pre-hydration markup cannot submit credentials natively', () => {
+    expectNoEnabledCredentialsControl(renderToStaticMarkup(<RegisterPage />));
+  });
+
+  it('login: hydrated submission still signs in and never puts credentials in the URL', async () => {
+    mockedSignIn.mockResolvedValue({ error: undefined, ok: true, status: 200, url: '' } as never);
+    const user = userEvent.setup();
+    render(<LoginPage />);
+
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeEnabled();
+    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
+    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => expect(mockedSignIn).toHaveBeenCalled());
+    expect(mockedSignIn).toHaveBeenCalledWith(
+      'credentials',
+      expect.objectContaining({ email: 'pavan@credora.example', password: VALID_PASSWORD }),
+    );
+    expect(window.location.search).toBe('');
+  });
+
+  it('register: hydrated submission still works and never puts credentials in the URL', async () => {
+    mockedRegister.mockResolvedValue({ ok: true, message: 'Check your inbox.' });
+    const user = userEvent.setup();
+    render(<RegisterPage />);
+
+    expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled();
+    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
+    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    await waitFor(() =>
+      expect(mockedRegister).toHaveBeenCalledWith({
+        email: 'pavan@credora.example',
+        password: VALID_PASSWORD,
+      }),
+    );
+    expect(window.location.search).toBe('');
   });
 });
 
