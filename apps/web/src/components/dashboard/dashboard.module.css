@@ -1,0 +1,146 @@
+/* Dashboard and profile-entry surfaces. Plain CSS module, no framework. */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #e2e2e2;
+  border-radius: 12px;
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.bigNumber {
+  font-size: 2.75rem;
+  font-weight: 700;
+  margin: 0.25rem 0;
+  line-height: 1.1;
+}
+
+.bandChip {
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #1a5fb4;
+  background: #eaf1fb;
+  border-radius: 999px;
+  padding: 0.15rem 0.7rem;
+  margin: 0 0 0.5rem;
+}
+
+.muted {
+  color: #555555;
+  font-size: 0.875rem;
+}
+
+.cta {
+  display: inline-block;
+  margin-top: 0.5rem;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  background: #1a5fb4;
+  color: #ffffff;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.cta:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 2px;
+}
+
+.demoBanner {
+  border: 1px solid #b8860b;
+  background: #fdf6e3;
+  color: #6b5200;
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.trace {
+  margin-top: 0.75rem;
+  border-top: 1px dashed #d0d0d0;
+  padding-top: 0.6rem;
+}
+
+.trace summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: #1a5fb4;
+  font-weight: 600;
+}
+
+.traceList {
+  margin: 0.6rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.82rem;
+  color: #333333;
+}
+
+.traceEntry {
+  margin-bottom: 0.5rem;
+}
+
+.traceRule {
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+  background: #f0f0f0;
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
+  margin-right: 0.25rem;
+}
+
+.traceMeta {
+  color: #666666;
+  font-size: 0.78rem;
+  margin-top: 0.15rem;
+}
+
+.factorList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.factorRow {
+  border-bottom: 1px solid #eeeeee;
+  padding: 0.75rem 0;
+}
+
+.factorRow:last-child {
+  border-bottom: none;
+}
+
+.factorScore {
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+
+.weight {
+  margin-left: 0.75rem;
+  font-weight: 400;
+  font-size: 0.8rem;
+  color: #666666;
+}
+
+.excludedChip {
+  margin-left: 0.5rem;
+  font-size: 0.78rem;
+  color: #8a4b00;
+  background: #fff3e0;
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+}
