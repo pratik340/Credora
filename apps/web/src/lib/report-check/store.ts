@@ -1,0 +1,153 @@
+import { Prisma } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
+import { forkProfileTreeTx } from '../profile/profile-db';
+import { traceEntriesToJson } from '../json';
+import type { StoredReportCheckPayload, StoredReportCheckRecord } from './types';
+
+/**
+ * Persistence boundary for the P4 report-check flows.
+ *
+ * The service layer depends on this interface only; tests run against an
+ * in-memory implementation, and the Prisma implementation below maps rows
+ * onto the plain types in ./types.ts.
+ *
+ * Retention contract (locked decision A3): there is no API here that stores
+ * anything but the findings payload — no raw report text, no upload contents.
+ * On a DEMO profile the forkAndCreate path is the ONLY write: the fork starts
+ * a fresh timeline, and snapshots/report checks are never copied onto it
+ * (locked decision A4) because forkProfileTreeTx does not copy them.
+ */
+export interface ReportCheckStore {
+  /** The profile's most recent check, any age. */
+  findLatest(profileId: string): Promise<StoredReportCheckRecord | null>;
+  /** Persist one findings payload on a USER_ENTERED profile. */
+  create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string>;
+  /**
+   * DEMO-firewall write: fork the profile tree and attach the findings to the
+   * fork in ONE transaction. The DEMO original's content is never touched.
+   */
+  forkAndCreate(
+    profileId: string,
+    payload: StoredReportCheckPayload,
+    checkedAt: Date,
+  ): Promise<{ forkId: string; checkId: string }>;
+}
+
+/** The exact JSON image persisted in ReportCheck.findingsJson — nothing more. */
+const payloadToPrisma = (payload: StoredReportCheckPayload): Prisma.InputJsonValue => ({
+  engineVersion: payload.engineVersion,
+  findings: payload.findings.map((finding) => ({
+    rule: finding.rule,
+    kind: finding.kind,
+    category: finding.category,
+    severity: finding.severity,
+    message: finding.message,
+    locator: {
+      section: finding.locator.section,
+      ...(finding.locator.accountId === undefined ? {} : { accountId: finding.locator.accountId }),
+      ...(finding.locator.relatedAccountIds === undefined
+        ? {}
+        : { relatedAccountIds: [...finding.locator.relatedAccountIds] }),
+      ...(finding.locator.paymentDueOn === undefined ? {} : { paymentDueOn: finding.locator.paymentDueOn }),
+      ...(finding.locator.field === undefined ? {} : { field: finding.locator.field }),
+    },
+    context: { ...finding.context },
+  })),
+  trace: traceEntriesToJson(payload.trace),
+});
+
+/**
+ * Read-side validation of the Json column. Throws (never returns a
+ * best-effort guess) when the stored shape is unrecognized — a corrupted or
+ * foreign row surfaces as an error state, not as silently missing findings.
+ */
+export function parseStoredPayload(raw: Prisma.JsonValue): StoredReportCheckPayload {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Stored report-check payload has an unrecognized shape');
+  }
+  const record = raw as Record<string, unknown>;
+  const { engineVersion, findings, trace } = record;
+  if (typeof engineVersion !== 'string' || !Array.isArray(findings) || !Array.isArray(trace)) {
+    throw new Error('Stored report-check payload has an unrecognized shape');
+  }
+  return {
+    engineVersion,
+    findings: findings.map(parseStoredFinding),
+    trace: trace as StoredReportCheckPayload['trace'],
+  };
+}
+
+function parseStoredFinding(raw: unknown): StoredReportCheckPayload['findings'][number] {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('Stored report-check finding has an unrecognized shape');
+  }
+  const finding = raw as Record<string, unknown>;
+  const { rule, kind, category, severity, message, locator, context } = finding;
+  if (
+    typeof rule !== 'string' ||
+    typeof kind !== 'string' ||
+    typeof category !== 'string' ||
+    typeof severity !== 'string' ||
+    typeof message !== 'string' ||
+    typeof locator !== 'object' ||
+    locator === null ||
+    typeof context !== 'object' ||
+    context === null
+  ) {
+    throw new Error('Stored report-check finding has an unrecognized shape');
+  }
+  const section = (locator as Record<string, unknown>).section;
+  if (typeof section !== 'string') {
+    throw new Error('Stored report-check finding has an unrecognized locator');
+  }
+  return {
+    rule,
+    kind,
+    category,
+    severity,
+    message,
+    locator: locator as StoredReportCheckPayload['findings'][number]['locator'],
+    context: context as StoredReportCheckPayload['findings'][number]['context'],
+  };
+}
+
+export class PrismaReportCheckStore implements ReportCheckStore {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async findLatest(profileId: string): Promise<StoredReportCheckRecord | null> {
+    const check = await this.prisma.reportCheck.findFirst({
+      where: { profileId },
+      orderBy: { checkedAt: 'desc' },
+    });
+    if (!check) return null;
+    return {
+      id: check.id,
+      profileId: check.profileId,
+      checkedAt: check.checkedAt,
+      payload: parseStoredPayload(check.findingsJson),
+    };
+  }
+
+  async create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string> {
+    const created = await this.prisma.reportCheck.create({
+      data: { profileId, checkedAt, findingsJson: payloadToPrisma(payload) },
+      select: { id: true },
+    });
+    return created.id;
+  }
+
+  async forkAndCreate(
+    profileId: string,
+    payload: StoredReportCheckPayload,
+    checkedAt: Date,
+  ): Promise<{ forkId: string; checkId: string }> {
+    return this.prisma.$transaction(async (tx) => {
+      const { forkId } = await forkProfileTreeTx(tx, profileId, null, null);
+      const created = await tx.reportCheck.create({
+        data: { profileId: forkId, checkedAt, findingsJson: payloadToPrisma(payload) },
+        select: { id: true },
+      });
+      return { forkId, checkId: created.id };
+    });
+  }
+}
