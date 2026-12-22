@@ -4,6 +4,8 @@ import { DEFAULT_RULES, analyzeProfile } from '@credora/engine';
 import { authOptions } from '@/lib/auth/options';
 import { prisma } from '@/lib/db';
 import { PrismaProfileStore } from '@/lib/profile/profile-db';
+import { PrismaPlanStore } from '@/lib/plan/plan-db';
+import { toPlanSectionProps } from '@/lib/plan/view';
 import { toEngineInput } from '@/lib/profile/engine-input';
 import { DashboardView } from '@/components/dashboard/DashboardView';
 
@@ -27,6 +29,7 @@ export default async function DashboardPage() {
     } else {
       // The engine never reads the clock — asOf is supplied at this edge.
       const analysis = analyzeProfile(toEngineInput(profile, new Date().toISOString()), DEFAULT_RULES);
+      const plan = await new PrismaPlanStore(prisma).findLatestPlan(profile.id);
       view = (
         <DashboardView
           kind="ready"
@@ -35,6 +38,7 @@ export default async function DashboardPage() {
           scoreBand={profile.scoreBand}
           isThinFile={profile.isThinFile}
           analysis={analysis}
+          plan={toPlanSectionProps(plan)}
         />
       );
     }
