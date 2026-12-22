@@ -21,6 +21,37 @@ import { dismissPlanAction, generatePlanAction, transitionItemAction } from '@/a
 
 const STATUS_LABELS = { PENDING: 'to do', DONE: 'done', SKIPPED: 'skipped' } as const;
 
+/** Everything the card needs to drive one plan operation. */
+export interface PlanRunner {
+  outcome: ProfileActionResult | null;
+  pendingStep: string | null;
+  run: (step: string, action: () => Promise<ProfileActionResult>) => Promise<void>;
+}
+
+/**
+ * Runs one plan operation: tracks the pending step for the disabled/
+ * loading states and records the outcome. The pending marker is cleared
+ * in a finally block, so an unexpectedly rejecting action can never leave
+ * the controls stuck disabled; the rejection itself still propagates
+ * (existing behavior — the outcome region only reports resolved results).
+ */
+export function usePlanActionRunner(onSettled: () => void): PlanRunner {
+  const [outcome, setOutcome] = useState<ProfileActionResult | null>(null);
+  const [pendingStep, setPendingStep] = useState<string | null>(null);
+
+  async function run(step: string, action: () => Promise<ProfileActionResult>): Promise<void> {
+    setPendingStep(step);
+    try {
+      setOutcome(await action());
+    } finally {
+      setPendingStep(null);
+    }
+    onSettled();
+  }
+
+  return { outcome, pendingStep, run };
+}
+
 function PlanOutcome({ outcome }: { outcome: ProfileActionResult | null }) {
   if (outcome === null) return null;
   return outcome.ok ? (
@@ -36,15 +67,7 @@ function PlanOutcome({ outcome }: { outcome: ProfileActionResult | null }) {
 
 export function ActionPlanCard({ view }: { view: ActionPlanSectionProps }) {
   const router = useRouter();
-  const [outcome, setOutcome] = useState<ProfileActionResult | null>(null);
-  const [pendingStep, setPendingStep] = useState<string | null>(null);
-
-  async function run(step: string, action: () => Promise<ProfileActionResult>): Promise<void> {
-    setPendingStep(step);
-    setOutcome(await action());
-    setPendingStep(null);
-    router.refresh();
-  }
+  const { outcome, pendingStep, run } = usePlanActionRunner(() => router.refresh());
 
   if (view.state === 'none') {
     return (
@@ -161,9 +184,7 @@ function PlanItemBody({ item }: { item: ActionPlanItemView }) {
         <strong>
           {item.priority}. {actionItemLabel(item.kind)}
         </strong>
-        {item.status !== 'PENDING' ? (
-          <span className={styles.excludedChip}>{STATUS_LABELS[item.status]}</span>
-        ) : null}
+        <span className={styles.excludedChip}>{STATUS_LABELS[item.status]}</span>
       </div>
       <p className={styles.muted}>{item.expectedImpact}</p>
       {item.payDown !== null ? <p>Pay down about {item.payDown} to reach the low-utilization band.</p> : null}

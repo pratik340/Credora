@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_RULES, analyzeProfile } from '@credora/engine';
 import { DashboardView } from '@/components/dashboard/DashboardView';
-import { ActionPlanCard } from '@/components/dashboard/ActionPlanCard';
+import { ActionPlanCard, usePlanActionRunner } from '@/components/dashboard/ActionPlanCard';
 import type { ActionPlanSectionProps } from '@/lib/plan/view';
 
 /**
@@ -313,6 +313,37 @@ describe('action plan card — active plan', () => {
     render(<ActionPlanCard view={activePlanView()} />);
     fireEvent.click(screen.getAllByRole('button', { name: /mark done/i })[0]!);
     expect(await screen.findByRole('alert')).toHaveTextContent(/already handled/i);
+  });
+
+  it('shows the pending status on every pending step, consistent with the resolved labels', () => {
+    render(<ActionPlanCard view={activePlanView()} />);
+    // Both fixture items are PENDING — each must visibly carry its status chip.
+    expect(screen.getAllByText('to do')).toHaveLength(2);
+  });
+
+  it('re-enables the controls even when a server action rejects unexpectedly', async () => {
+    // The runner's finally block is the fix under test: an unexpectedly
+    // rejecting action must clear the pending marker (unsticking every
+    // disabled control) while the rejection still propagates — nothing
+    // swallowed. Asserted directly on the hook, deterministically.
+    const onSettled = vi.fn();
+    const { result } = renderHook(() => usePlanActionRunner(onSettled));
+    const settled = result.current.run('item:1', () => Promise.reject(new Error('network gone')));
+
+    await vi.waitFor(() => {
+      expect(result.current.pendingStep).toBeNull();
+    });
+    await expect(settled).rejects.toThrow('network gone'); // propagation preserved
+    expect(onSettled).not.toHaveBeenCalled(); // a rejected run never refreshes
+  });
+
+  it('clears the pending marker and settles normally on a resolved action', async () => {
+    const onSettled = vi.fn();
+    const { result } = renderHook(() => usePlanActionRunner(onSettled));
+    await result.current.run('generate', () => Promise.resolve({ ok: true, message: 'done' }));
+    expect(result.current.pendingStep).toBeNull();
+    expect(result.current.outcome).toEqual({ ok: true, message: 'done' });
+    expect(onSettled).toHaveBeenCalledTimes(1);
   });
 });
 
