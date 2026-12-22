@@ -130,7 +130,9 @@ describe('sanitizeContext / sanitizeTrace (persistence boundary)', () => {
       message: 'A future rule.',
       locator: { section: 'PERSONAL_DETAILS' },
       context: { reportFullName: 'Leak Me' },
-    } as Parameters<typeof sanitizeContext>[0];
+      // Deliberately invalid rule id — the cast through unknown is the test's
+      // point: the sanitizer must fail closed on a rule it has never seen.
+    } as unknown as Parameters<typeof sanitizeContext>[0];
     expect(sanitizeContext(finding)).toEqual({});
   });
 
