@@ -197,6 +197,27 @@ describe('RC-DPD-001 / RC-DPD-002 DPD anomalies', () => {
     expect(finding?.severity).toBe('MEDIUM');
   });
 
+  it('preserves non-finite daysLate values in JSON-safe context (regression: NaN/Infinity serialize as null)', () => {
+    for (const [daysLate, expected] of [
+      [Number.NaN, 'NaN'],
+      [Number.POSITIVE_INFINITY, 'Infinity'],
+      [Number.NEGATIVE_INFINITY, '-Infinity'],
+    ] as const) {
+      const result = reportCheck(
+        input({ payments: [payment({ daysLate })] }),
+        DEFAULT_RULES,
+      );
+      expect(rulesOf(result)).toStrictEqual(['RC-DPD-002']);
+      const finding = result.findings[0];
+      expect(finding?.context).toStrictEqual({ daysLate: expected, status: 'ON_TIME' });
+      // The observed value survives a real JSON round trip instead of becoming null.
+      const roundTripped = JSON.parse(JSON.stringify(finding)) as {
+        context: { daysLate: unknown };
+      };
+      expect(roundTripped.context.daysLate).toBe(expected);
+    }
+  });
+
   it('treats an unreported daysLate value as nothing to check', () => {
     const result = reportCheck(
       input({ payments: [payment({ daysLate: null }), payment({ status: 'LATE_60' })] }),

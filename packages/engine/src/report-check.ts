@@ -235,7 +235,7 @@ function findDpdAnomalies(
           paymentDueOn: payment.dueOn,
           field: 'daysLate',
         },
-        context: { daysLate, status: payment.status },
+        context: { daysLate: jsonSafeDaysLate(daysLate), status: payment.status },
       });
       continue;
     }
@@ -261,6 +261,15 @@ function findDpdAnomalies(
     }
   }
   return findings;
+}
+
+/**
+ * NaN/±Infinity serialize to null in JSON, which would silently erase the
+ * invalid value a finding is about. Non-finite values travel as their literal
+ * string ('NaN' | 'Infinity' | '-Infinity'); finite values stay numbers.
+ */
+function jsonSafeDaysLate(daysLate: number): number | string {
+  return Number.isFinite(daysLate) ? daysLate : String(daysLate);
 }
 
 function findStatusConflicts(
