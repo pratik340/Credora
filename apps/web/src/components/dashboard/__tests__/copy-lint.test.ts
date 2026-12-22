@@ -24,11 +24,17 @@ const SOURCES = [
   'src/components/app/PaymentForm.tsx',
   'src/components/app/EnquiryForm.tsx',
   'src/actions/plan.ts',
+  'src/actions/report-check.ts',
   'src/app/(app)/dashboard/page.tsx',
   'src/app/(app)/simulator/page.tsx',
   'src/app/(app)/profile/page.tsx',
   'src/app/(app)/profile/new/page.tsx',
   'src/app/(app)/profile/accounts/page.tsx',
+  'src/app/(app)/report-check/page.tsx',
+  'src/app/(app)/progress/page.tsx',
+  'src/components/report-check/ReportCheckForm.tsx',
+  'src/components/report-check/FindingsPanel.tsx',
+  'src/components/progress/TimelineView.tsx',
   'src/app/page.tsx',
 ];
 

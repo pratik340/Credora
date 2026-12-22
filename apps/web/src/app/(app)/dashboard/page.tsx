@@ -1,10 +1,12 @@
 import { getServerSession } from 'next-auth';
 import { redirect } from 'next/navigation';
-import { DEFAULT_RULES, analyzeProfile } from '@credora/engine';
+import { DEFAULT_RULES, analyzeProfile, utilization } from '@credora/engine';
 import { authOptions } from '@/lib/auth/options';
 import { prisma } from '@/lib/db';
 import { PrismaProfileStore } from '@/lib/profile/profile-db';
 import { PrismaPlanStore } from '@/lib/plan/plan-db';
+import { PrismaProgressStore } from '@/lib/progress/store';
+import { captureDailySnapshot } from '@/lib/progress/service';
 import { toPlanSectionProps } from '@/lib/plan/view';
 import { toEngineInput } from '@/lib/profile/engine-input';
 import { DashboardView } from '@/components/dashboard/DashboardView';
@@ -28,7 +30,26 @@ export default async function DashboardPage() {
       view = <DashboardView kind="no-profile" />;
     } else {
       // The engine never reads the clock — asOf is supplied at this edge.
-      const analysis = analyzeProfile(toEngineInput(profile, new Date().toISOString()), DEFAULT_RULES);
+      const asOf = new Date();
+      const engineInput = toEngineInput(profile, asOf.toISOString());
+      const analysis = analyzeProfile(engineInput, DEFAULT_RULES);
+      const utilizationResult = utilization(engineInput.accounts, DEFAULT_RULES);
+      // P4 snapshot capture (locked decision A2): at most one per UTC day per
+      // engineVersion, enforced inside the store's transaction. Best-effort by
+      // design — a failed progress write must never take the dashboard down —
+      // but never silent: the error is surfaced in the server logs.
+      try {
+        await captureDailySnapshot(
+          new PrismaProgressStore(prisma),
+          session.user.id,
+          profile,
+          analysis,
+          utilizationResult,
+          asOf,
+        );
+      } catch (error) {
+        console.error('Dashboard snapshot capture failed:', error);
+      }
       const plan = await new PrismaPlanStore(prisma).findLatestPlan(profile.id);
       view = (
         <DashboardView

@@ -1,0 +1,72 @@
+/* P4 progress tracker surface. Plain CSS, mirrors the dashboard module's tone. */
+
+.card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.segment {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.boundary {
+  border: 1px dashed #f59e0b;
+  border-radius: 8px;
+  background: #fffbeb;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.9rem;
+  color: #92400e;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.table caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  padding: 0.5rem 0.25rem;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid #e2e8f0;
+}
+
+.table thead th {
+  border-top: none;
+  background: #f8fafc;
+  font-size: 0.875rem;
+  color: #475569;
+}
+
+.checkinCard {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 1.5rem;
+}
+
+.muted {
+  color: #64748b;
+  font-size: 0.925rem;
+}

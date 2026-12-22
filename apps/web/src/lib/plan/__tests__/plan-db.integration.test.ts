@@ -39,6 +39,8 @@ database('PostgreSQL integration — plan store concurrency and atomicity', () =
     // user before deletion.
     await prisma.actionItem.deleteMany({});
     await prisma.actionPlan.deleteMany({});
+    await prisma.profileSnapshot.deleteMany({});
+    await prisma.reportCheck.deleteMany({});
     await prisma.payment.deleteMany({});
     await prisma.account.deleteMany({});
     await prisma.creditProfile.deleteMany({});
