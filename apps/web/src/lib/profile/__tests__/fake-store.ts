@@ -140,7 +140,7 @@ export class InMemoryProfileStore implements ProfileStore {
       const index = original.accounts.findIndex((a) => a.id === attachment.accountId);
       const copied = forkRow.accounts[index];
       if (!copied) throw new Error('Account not found');
-      copied.payments.push({ id: this.id(), accountId: copied.id, reportedOn: null, ...attachment.data });
+      copied.payments.push({ id: this.id(), accountId: copied.id, reportedOn: null, resolvedAt: null, ...attachment.data });
     }
 
     original.isCurrent = false;
@@ -158,7 +158,7 @@ export class InMemoryProfileStore implements ProfileStore {
     for (const profile of this.profiles.values()) {
       const account = profile.accounts.find((candidate) => candidate.id === accountId);
       if (account) {
-        account.payments.push({ id: this.id(), accountId, reportedOn: null, ...data });
+        account.payments.push({ id: this.id(), accountId, reportedOn: null, resolvedAt: null, ...data });
         return;
       }
     }

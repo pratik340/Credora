@@ -52,6 +52,7 @@ async function seedDemoProfileFor(userId: string): Promise<ProfileRow> {
             daysLate: 12,
             amountPaise: 500_000n,
             reportedOn: null,
+            resolvedAt: null,
           },
         ],
       },

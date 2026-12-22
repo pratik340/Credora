@@ -38,7 +38,14 @@ database('PostgreSQL integration — atomic auth transactions', () => {
   });
 
   beforeEach(async () => {
-    // Child-first cleanup between tests.
+    // Child-first cleanup between tests. The plan integration suite shares
+    // this database and creates profile/account/payment rows — all users'
+    // rows are cleared, so nothing may reference a user before deletion.
+    await prisma.actionItem.deleteMany({});
+    await prisma.actionPlan.deleteMany({});
+    await prisma.payment.deleteMany({});
+    await prisma.account.deleteMany({});
+    await prisma.creditProfile.deleteMany({});
     await prisma.authToken.deleteMany({});
     await prisma.user.deleteMany({});
   });
