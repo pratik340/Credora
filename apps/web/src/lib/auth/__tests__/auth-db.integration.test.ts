@@ -43,6 +43,8 @@ database('PostgreSQL integration — atomic auth transactions', () => {
     // rows are cleared, so nothing may reference a user before deletion.
     await prisma.actionItem.deleteMany({});
     await prisma.actionPlan.deleteMany({});
+    await prisma.profileSnapshot.deleteMany({});
+    await prisma.reportCheck.deleteMany({});
     await prisma.payment.deleteMany({});
     await prisma.account.deleteMany({});
     await prisma.creditProfile.deleteMany({});

@@ -3,6 +3,7 @@ import type { ReportCheckInput, ReportCheckResult, ReportFinding } from '@credor
 
 import { rupeeStringToPaise } from '../profile/format';
 import type { ProfileRow } from '../profile/types';
+import { sanitizeContext, sanitizeTrace } from './sanitize';
 import type { ReportCheckStore } from './store';
 import type { StoredReportCheckPayload, StoredReportFinding } from './types';
 import type { ReportCheckFormInput } from '../../schemas/report-check';
@@ -73,7 +74,12 @@ export function toEngineReportInput(form: ReportCheckFormInput): ReportCheckInpu
   };
 }
 
-/** Field-by-field widen from the engine's finding to the persisted shape. */
+/**
+ * Field-by-field widen from the engine's finding to the persisted shape.
+ * Context passes through the sanitizer first — raw report-entered values
+ * (names, DOBs, lender names) never reach the persisted record (locked
+ * decision A3); the in-memory `result` keeps them for the immediate response.
+ */
 export function toStoredFinding(finding: ReportFinding): StoredReportFinding {
   return {
     rule: finding.rule,
@@ -88,20 +94,20 @@ export function toStoredFinding(finding: ReportFinding): StoredReportFinding {
       paymentDueOn: finding.locator.paymentDueOn,
       field: finding.locator.field,
     },
-    context: finding.context,
+    context: sanitizeContext(finding),
   };
 }
 
 /**
- * Exactly what is persisted for one check (locked decision A3): findings,
- * their trace, and the engine version. No raw report details — the form
- * input never reaches this function's output.
+ * Exactly what is persisted for one check (locked decision A3): findings
+ * with sanitized context, the sanitized trace, and the engine version. No
+ * raw report details — the form input never reaches this function's output.
  */
 export function toStoredPayload(result: ReportCheckResult): StoredReportCheckPayload {
   return {
     engineVersion: result.engineVersion,
     findings: result.findings.map(toStoredFinding),
-    trace: result.trace,
+    trace: sanitizeTrace(result.trace),
   };
 }
 
