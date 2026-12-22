@@ -8,7 +8,8 @@
  * P1 ships the deterministic analysis modules: money serialization (§7),
  * precision-safe ratios, utilization (§1), payment history (§2), enquiries
  * (§3), mix & age (§4), the Profile Strength composite (§5), action-plan
- * rules (§6), and the what-if simulator core (§6).
+ * rules (§6), the what-if simulator core (§6), and the credit report
+ * health checker (P4).
  */
 
 /** All money inside Credora is BigInt paise (₹1 = 100 paise). Never a float. */
@@ -93,3 +94,17 @@ export {
   type SimulatorScenario,
   type SimulatorResult,
 } from './simulator.js';
+export {
+  reportCheck,
+  type ReportCheckInput,
+  type ReportCheckResult,
+  type ReportFinding,
+  type ReportFindingCategory,
+  type ReportFindingKind,
+  type ReportFindingLocator,
+  type ReportFindingRule,
+  type ReportFindingSeverity,
+  type ReportAccountInput,
+  type ReportPaymentInput,
+  type ReportPersonalDetails,
+} from './report-check.js';

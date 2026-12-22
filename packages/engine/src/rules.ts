@@ -48,6 +48,14 @@ export interface EngineRules {
    * (0.3 → 0.7, 0.5 → 0.5, 0.9 → 0.1), so no discontinuity in the composite.
    */
   readonly utilizationTargetRatio: number;
+  /**
+   * Report-check DPD consistency (RC-DPD-001): the days-past-due range each
+   * PaymentStatus bucket covers. Null max = unbounded above; null bucket =
+   * no daysLate expectation to check (MISSED means never paid).
+   */
+  readonly dpdBuckets: Readonly<
+    Record<PaymentStatus, Readonly<{ min: number; max: number | null }> | null>
+  >;
   /** Profile Strength bands: ≥80 EXCELLENT · 65–79 GOOD · 50–64 FAIR · 35–49 POOR · <35 BAD. */
   readonly strengthBands: Readonly<{
     excellentMin: number;
@@ -83,4 +91,11 @@ export const DEFAULT_RULES: EngineRules = {
   utilizationBands: { lowMax: 0.3, moderateMax: 0.5, highMax: 0.9 },
   utilizationTargetRatio: 0.3,
   strengthBands: { excellentMin: 80, goodMin: 65, fairMin: 50, poorMin: 35 },
+  dpdBuckets: {
+    ON_TIME: { min: 0, max: 0 },
+    LATE_30: { min: 1, max: 30 },
+    LATE_60: { min: 31, max: 60 },
+    LATE_90_PLUS: { min: 61, max: null },
+    MISSED: null,
+  },
 };

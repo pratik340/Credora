@@ -1,0 +1,90 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden report cases (blueprint determinism contract) > messy report → pinned finding list, unchanged means unchanged rules 1`] = `
+[
+  {
+    "category": "DUPLICATE_ACCOUNT",
+    "context": {
+      "creditLimitPaise": "100000",
+      "firstAccountId": "dup-a",
+      "lender": "HDFC Bank",
+      "secondAccountId": "dup-b",
+      "type": "CREDIT_CARD",
+    },
+    "kind": "OBSERVED_INCONSISTENCY",
+    "locator": {
+      "accountId": "dup-a",
+      "relatedAccountIds": [
+        "dup-b",
+      ],
+      "section": "ACCOUNTS",
+    },
+    "message": "Two accounts share the same lender, product type and credit limit, so one may be the other reported twice. Compare them against your downloaded report and correct or remove the duplicate entry if it is wrong.",
+    "rule": "RC-DUP-001",
+    "severity": "MEDIUM",
+  },
+  {
+    "category": "DPD_ANOMALY",
+    "context": {
+      "daysLate": 12,
+      "status": "ON_TIME",
+    },
+    "kind": "OBSERVED_INCONSISTENCY",
+    "locator": {
+      "accountId": "dup-a",
+      "field": "daysLate",
+      "paymentDueOn": "2026-11-21",
+      "section": "PAYMENTS",
+    },
+    "message": "The payment is marked ON_TIME, which covers 0–0 day(s) past due, but the days-past-due value is 12. The status and the days-past-due value contradict each other — one of them is wrong. Please correct it from your downloaded report.",
+    "rule": "RC-DPD-001",
+    "severity": "HIGH",
+  },
+  {
+    "category": "STATUS_CONFLICT",
+    "context": {
+      "closedOn": "2025-06-30",
+      "status": "CLOSED",
+    },
+    "kind": "OBSERVED_INCONSISTENCY",
+    "locator": {
+      "accountId": "closed",
+      "paymentDueOn": "2025-07-15",
+      "section": "PAYMENTS",
+    },
+    "message": "This account is CLOSED, but a payment is due after its closure date (2025-06-30). A closed account should not have later payments — the status or the payment dates are wrong. Please check both against your downloaded report.",
+    "rule": "RC-STAT-002",
+    "severity": "MEDIUM",
+  },
+  {
+    "category": "PERSONAL_DETAILS",
+    "context": {
+      "profileFullName": "Pavan Kumar",
+      "reportFullName": "Pavan Shinde",
+    },
+    "kind": "OBSERVED_INCONSISTENCY",
+    "locator": {
+      "field": "fullName",
+      "section": "PERSONAL_DETAILS",
+    },
+    "message": "The name on the report and the name in your profile read as different names. Small wording differences are common, but a genuinely different name can mean the report lines belong to the wrong person. Please compare the two and correct whichever is wrong.",
+    "rule": "RC-PERSONAL-001",
+    "severity": "LOW",
+  },
+  {
+    "category": "PERSONAL_DETAILS",
+    "context": {
+      "profileDateOfBirth": "1990-04-16",
+      "reportDateOfBirth": "1990-04-15",
+    },
+    "kind": "OBSERVED_INCONSISTENCY",
+    "locator": {
+      "field": "dateOfBirth",
+      "section": "PERSONAL_DETAILS",
+    },
+    "message": "The date of birth on the report does not match the one in your profile. A wrong date of birth can mix two people’s credit files — please compare the two against your downloaded report and correct whichever is wrong.",
+    "rule": "RC-PERSONAL-002",
+    "severity": "HIGH",
+  },
+]
+`;
