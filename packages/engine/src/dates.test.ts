@@ -22,6 +22,17 @@ describe('parseIsoDate — strict date-only calendar validation', () => {
     expect(parseIsoDate('2025-02-28').toISOString()).toBe('2025-02-28T00:00:00.000Z');
   });
 
+  it('accepts low years 0000–0099 without the Date.UTC two-digit-year shift', () => {
+    // Date.UTC(year, …) maps 0–99 onto 1900–1999; setUTCFullYear does not.
+    expect(parseIsoDate('0001-01-01').toISOString()).toBe('0001-01-01T00:00:00.000Z');
+    expect(parseIsoDate('0099-12-31').toISOString()).toBe('0099-12-31T00:00:00.000Z');
+    // Year 0000 is ISO 8601's zero year and is representable exactly.
+    expect(parseIsoDate('0000-01-01').toISOString()).toBe('0000-01-01T00:00:00.000Z');
+    // Leap years in the proleptic Gregorian calendar: 4 is leap, 100 is not.
+    expect(parseIsoDate('0004-02-29').toISOString()).toBe('0004-02-29T00:00:00.000Z');
+    expect(() => parseIsoDate('0100-02-29')).toThrowError('Invalid ISO date: "0100-02-29"');
+  });
+
   it('rejects out-of-range components, not just overflow', () => {
     for (const impossible of ['2025-00-10', '2025-12-00', '2025-12-32']) {
       expect(() => parseIsoDate(impossible), impossible).toThrowError(/^Invalid ISO date:/);
