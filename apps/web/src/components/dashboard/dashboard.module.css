@@ -144,3 +144,51 @@
   border-radius: 999px;
   padding: 0.1rem 0.55rem;
 }
+
+.cta:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ctaSecondary {
+  display: inline-block;
+  margin-top: 0.5rem;
+  margin-left: 0.5rem;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #1a5fb4;
+  background: transparent;
+  color: #1a5fb4;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ctaSecondary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.planList {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.planItem {
+  border: 1px solid #d8dee6;
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+}
+
+.planActions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.planActions .cta,
+.planActions .ctaSecondary {
+  margin-top: 0.75rem;
+  margin-left: 0;
+}

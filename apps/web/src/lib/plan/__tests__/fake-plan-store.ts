@@ -53,6 +53,14 @@ export class InMemoryPlanStore implements PlanStore {
     );
   }
 
+  async findLatestPlan(profileId: string): Promise<PlanRow | null> {
+    return (
+      [...this.plans.values()]
+        .filter((plan) => plan.profileId === profileId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
+    );
+  }
+
   async findPlanContext(planId: string) {
     const plan = this.plans.get(planId);
     if (!plan) return null;

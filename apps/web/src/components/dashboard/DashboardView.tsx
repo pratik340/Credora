@@ -1,6 +1,8 @@
 import type { FactorKey, ProfileAnalysis, TraceEntry } from '@credora/engine';
 import { bureauScoreBand, scoreBandTrace, SCORE_BAND_TRACE_RULE } from '@/lib/profile/format';
 import type { ProfileSource, ScoreBand } from '@/lib/profile/types';
+import type { ActionPlanSectionProps } from '@/lib/plan/view';
+import { ActionPlanCard } from './ActionPlanCard';
 import { DemoBanner } from './DemoBanner';
 import { TracePanel } from './TracePanel';
 import styles from './dashboard.module.css';
@@ -24,6 +26,8 @@ export type DashboardViewProps =
       scoreBand: ScoreBand | null;
       isThinFile: boolean;
       analysis: ProfileAnalysis;
+      /** The profile's latest plan (any status), mapped for the card. */
+      plan: ActionPlanSectionProps;
     };
 
 const FACTOR_LABELS: Record<FactorKey, string> = {
@@ -183,7 +187,7 @@ export function DashboardView(props: DashboardViewProps) {
   if (props.kind === 'error') {
     return <ErrorState />;
   }
-  const { source, score, scoreBand, isThinFile, analysis } = props;
+  const { source, score, scoreBand, isThinFile, analysis, plan } = props;
   return (
     <div>
       {source === 'DEMO' ? <DemoBanner /> : null}
@@ -192,6 +196,7 @@ export function DashboardView(props: DashboardViewProps) {
         {analysis.available ? <StrengthCard analysis={analysis} /> : null}
       </div>
       <FactorList analysis={analysis} />
+      <ActionPlanCard view={plan} />
       <DataQualityNotes findings={analysis.dqFindings} />
     </div>
   );

@@ -42,6 +42,8 @@ export type ItemTransitionOutcome =
 export interface PlanStore {
   /** The profile's active plan (SUGGESTED or IN_PROGRESS) with its items. */
   findActivePlan(profileId: string): Promise<PlanRow | null>;
+  /** The profile's most recent plan of ANY status — the dashboard's plan card reads it. */
+  findLatestPlan(profileId: string): Promise<PlanRow | null>;
   /** Ownership + state context of one plan, for re-deriving authorization. */
   findPlanContext(
     planId: string,
@@ -280,6 +282,15 @@ export class PrismaPlanStore implements PlanStore {
   async findActivePlan(profileId: string): Promise<PlanRow | null> {
     const plan = await this.prisma.actionPlan.findFirst({
       where: { profileId, status: { in: ACTIVE_PLAN_STATUSES } },
+      include: planInclude,
+      orderBy: { createdAt: 'desc' },
+    });
+    return plan ? toPlanRow(plan) : null;
+  }
+
+  async findLatestPlan(profileId: string): Promise<PlanRow | null> {
+    const plan = await this.prisma.actionPlan.findFirst({
+      where: { profileId },
       include: planInclude,
       orderBy: { createdAt: 'desc' },
     });

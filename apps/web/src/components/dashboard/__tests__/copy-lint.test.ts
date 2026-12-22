@@ -3,9 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Copy-lint (anti-claim invariants): user-facing dashboard and profile copy
- * must never claim bureau reproduction, guaranteed improvement, or live
- * integrations. This scans the sources that render P2 copy.
+ * Copy-lint (anti-claim invariants): user-facing dashboard, plan, simulator,
+ * and profile copy must never claim bureau reproduction, guaranteed
+ * improvement, or live integrations. This scans the sources that render
+ * P2/P3 copy.
  */
 
 // Resolve from this test file's directory — not process.cwd() — so the test
@@ -16,11 +17,15 @@ const SOURCES = [
   'src/components/dashboard/DashboardView.tsx',
   'src/components/dashboard/DemoBanner.tsx',
   'src/components/dashboard/TracePanel.tsx',
+  'src/components/dashboard/ActionPlanCard.tsx',
+  'src/components/simulator/SimulatorPanel.tsx',
   'src/components/app/ProfileForm.tsx',
   'src/components/app/AccountForm.tsx',
   'src/components/app/PaymentForm.tsx',
   'src/components/app/EnquiryForm.tsx',
+  'src/actions/plan.ts',
   'src/app/(app)/dashboard/page.tsx',
+  'src/app/(app)/simulator/page.tsx',
   'src/app/(app)/profile/page.tsx',
   'src/app/(app)/profile/new/page.tsx',
   'src/app/(app)/profile/accounts/page.tsx',
