@@ -9,6 +9,7 @@ import { DEFAULT_RULES, ENGINE_VERSION } from './rules.js';
 import type {
   ReportAccountInput,
   ReportCheckInput,
+  ReportCheckResult,
   ReportFinding,
   ReportFindingLocator,
   ReportFindingRule,
@@ -471,6 +472,43 @@ describe('copy guard (anti-claim invariant)', () => {
       expect(finding.message).not.toMatch(/bureau|cibil|guarantee|verified|fetch your score/i);
       expect(finding.kind).toBe('OBSERVED_INCONSISTENCY');
     }
+  });
+});
+
+describe('impossible calendar dates reject via the existing error path', () => {
+  it('rejects an impossible date of birth in the personal-details check', () => {
+    const result = (): ReportCheckResult =>
+      reportCheck(
+        input({ reportPersonal: { dateOfBirth: '2025-02-30' } }),
+        DEFAULT_RULES,
+      );
+    expect(result).toThrowError('Invalid ISO date: "2025-02-30"');
+  });
+
+  it('rejects an impossible closure date in the status checks', () => {
+    // The closure date is parsed in the post-closure payment check, which only
+    // runs for non-ACTIVE accounts — so use CLOSED, not the default ACTIVE.
+    const result = (): ReportCheckResult =>
+      reportCheck(
+        input({
+          accounts: [account({ id: 'loan', status: 'CLOSED', closedOn: '2023-02-29', lender: 'SBI' })],
+          payments: [payment({ accountId: 'loan', dueOn: '2025-01-15' })],
+        }),
+        DEFAULT_RULES,
+      );
+    expect(result).toThrowError('Invalid ISO date: "2023-02-29"');
+  });
+
+  it('rejects an impossible payment due date in the post-closure check', () => {
+    const result = (): ReportCheckResult =>
+      reportCheck(
+        input({
+          accounts: [account({ id: 'loan', status: 'CLOSED', closedOn: '2025-01-31', lender: 'SBI' })],
+          payments: [payment({ accountId: 'loan', dueOn: '2025-04-31' })],
+        }),
+        DEFAULT_RULES,
+      );
+    expect(result).toThrowError('Invalid ISO date: "2025-04-31"');
   });
 });
 
