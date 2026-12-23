@@ -1,7 +1,9 @@
 /**
- * E2E fixture — creates ONE verified test user in the DISPOSABLE local
- * database (DATABASE_URL must point at it; CI and local runs each use a
- * throwaway postgres, never anything shared). This is the "seed + test
+ * E2E fixture — creates ONE verified test user in the designated DISPOSABLE
+ * database. E2E_DATABASE_URL must point at an approved disposable target
+ * (validated by the same fail-closed gate as the webServer — see
+ * e2e/lib/db-isolation.ts; there is no fallback to DATABASE_URL, which may
+ * point at a production-like database). This is the "seed + test
  * user" path the smoke brief allows: sign-in via the real UI requires a
  * verified email, and raw email tokens are stored only as SHA-256 hashes,
  * so there is no honest way to verify a UI-registered user against a
@@ -14,13 +16,16 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { hashPassword } from '../../src/lib/auth/password';
+import { requireApprovedE2eDatabase } from '../lib/db-isolation';
 
 const EMAIL = 'e2e-smoke@credora.test';
 const PASSWORD = 'Smoke-Test-1';
 
 async function main(): Promise<void> {
+  // Fail closed: the seed runs only against an approved disposable target.
+  const approved = requireApprovedE2eDatabase(process.env);
   const prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    adapter: new PrismaPg({ connectionString: approved.url }),
   });
   const passwordHash = await hashPassword(PASSWORD);
   await prisma.user.upsert({
