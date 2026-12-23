@@ -24,8 +24,8 @@ describe('supportContactHref — accepted', () => {
     );
   });
 
-  it('accepts a valid mailto URL', () => {
-    expect(withEnv('mailto:support@credora.example')).toBe('mailto:support@credora.example');
+  it('accepts a valid mailto URL with a recipient', () => {
+    expect(withEnv('mailto:privacy@credora.example')).toBe('mailto:privacy@credora.example');
   });
 });
 
@@ -60,5 +60,13 @@ describe('supportContactHref — rejected', () => {
   it('rejects an uppercase-scheme spoof attempt', () => {
     // URL lowercases protocols, so JAVASCRIPT: must not slip past the check.
     expect(withEnv('JAVASCRIPT:alert(1)')).toBeNull();
+  });
+
+  it('rejects a bare mailto with no recipient', () => {
+    expect(withEnv('mailto:')).toBeNull();
+  });
+
+  it('rejects a header-only mailto with no recipient', () => {
+    expect(withEnv('mailto:?subject=Help')).toBeNull();
   });
 });

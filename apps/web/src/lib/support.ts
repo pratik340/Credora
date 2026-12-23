@@ -28,5 +28,6 @@ export function supportContactHref(): string | null {
     return null;
   }
   if (!ALLOWED_HREF_PROTOCOLS.has(url.protocol)) return null;
+  if (url.protocol === 'mailto:' && !url.pathname.trim()) return null;
   return value;
 }
