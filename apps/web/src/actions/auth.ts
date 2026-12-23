@@ -1,6 +1,7 @@
 'use server';
 
 import { defaultAuthCtx } from '@/lib/auth/context';
+import { mailFailureMessage } from '@/lib/mail/mail-provider';
 import { registerUser, requestPasswordReset, resetPassword, verifyEmail } from '@/lib/auth/service';
 import { resolveClientIp } from '@/lib/auth/client-ip';
 import { rawTokenSchema } from '@/schemas/auth';
@@ -42,14 +43,24 @@ export async function registerAction(input: {
   email: string;
   password: string;
 }): Promise<ActionResult> {
-  const result = await registerUser(
-    { email: input.email, password: input.password, ip: await clientIp() },
-    defaultAuthCtx(),
-  );
-  if (!result.ok) {
-    return { ok: false, error: errorText(result.error.code) };
+  try {
+    const result = await registerUser(
+      { email: input.email, password: input.password, ip: await clientIp() },
+      defaultAuthCtx(),
+    );
+    if (!result.ok) {
+      return { ok: false, error: errorText(result.error.code) };
+    }
+    return { ok: true, message: 'Check your inbox for a verification link.' };
+  } catch (error) {
+    // Mail failure (including unconfigured production): explicit failure —
+    // the user must never see a success message for unsent mail. The same
+    // explicit failure applies to the already-registered path, keeping both
+    // register responses identical (no enumeration).
+    const mailFailure = mailFailureMessage(error);
+    if (mailFailure !== null) return { ok: false, error: mailFailure };
+    throw error;
   }
-  return { ok: true, message: 'Check your inbox for a verification link.' };
 }
 
 export async function verifyEmailAction(token: string): Promise<ActionResult> {
@@ -61,14 +72,21 @@ export async function verifyEmailAction(token: string): Promise<ActionResult> {
 }
 
 export async function requestPasswordResetAction(input: { email: string }): Promise<ActionResult> {
-  const result = await requestPasswordReset(
-    { email: input.email, ip: await clientIp() },
-    defaultAuthCtx(),
-  );
-  if (!result.ok) {
-    return { ok: false, error: errorText(result.error.code) };
+  try {
+    const result = await requestPasswordReset(
+      { email: input.email, ip: await clientIp() },
+      defaultAuthCtx(),
+    );
+    if (!result.ok) {
+      return { ok: false, error: errorText(result.error.code) };
+    }
+    return { ok: true, message: 'If that email is registered, a reset link is on its way.' };
+  } catch (error) {
+    // Unsent reset mail is never reported as “on its way”.
+    const mailFailure = mailFailureMessage(error);
+    if (mailFailure !== null) return { ok: false, error: mailFailure };
+    throw error;
   }
-  return { ok: true, message: 'If that email is registered, a reset link is on its way.' };
 }
 
 export async function resetPasswordAction(input: {

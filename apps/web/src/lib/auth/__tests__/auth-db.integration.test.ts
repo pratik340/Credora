@@ -16,6 +16,9 @@ import { generateRawToken, hashToken } from '../tokens';
  * - a failure after token consumption but before the user update rolls back
  *   the entire transaction
  * - after the rollback the token remains usable and user state is unchanged
+ * - concurrent rotations of one user's verification tokens serialize on the
+ *   user-row lock: exactly one unconsumed EMAIL_VERIFY token survives
+ * - rotation for a missing user persists nothing and does not throw
  */
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -158,5 +161,91 @@ database('PostgreSQL integration — atomic auth transactions', () => {
     const afterSibling = await prisma.authToken.findUnique({ where: { tokenHash: sibling.tokenHash } });
     expect(afterSibling?.consumedAt).not.toBeNull();
     expect(hashToken(raw)).toBe(tokenHash); // sanity: the retried token is the same one
+  });
+
+  it('rotateVerificationToken consumes every outstanding verify token and creates the fresh one atomically', async () => {
+    const user = await createUser('rotate-verify@credora-test.example');
+    const first = await createToken(user.id, 'EMAIL_VERIFY');
+    const second = await createToken(user.id, 'EMAIL_VERIFY'); // another outstanding link
+    const db = new PrismaAuthDb(prisma);
+
+    const freshRaw = generateRawToken();
+    await db.rotateVerificationToken({
+      userId: user.id,
+      tokenHash: hashToken(freshRaw),
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60_000),
+      now,
+    });
+
+    // Both old links died with the rotation...
+    for (const old of [first, second]) {
+      const row = await prisma.authToken.findUnique({ where: { tokenHash: old.tokenHash } });
+      expect(row?.consumedAt).not.toBeNull();
+      expect(
+        await db.verifyEmailAtomically({ tokenHash: old.tokenHash, now }),
+      ).toBeNull();
+    }
+    // ...and the fresh one verifies exactly once.
+    const freshRow = await prisma.authToken.findUnique({ where: { tokenHash: hashToken(freshRaw) } });
+    expect(freshRow?.consumedAt).toBeNull();
+    expect(await db.verifyEmailAtomically({ tokenHash: hashToken(freshRaw), now })).toEqual({ userId: user.id });
+    expect(await db.verifyEmailAtomically({ tokenHash: hashToken(freshRaw), now })).toBeNull();
+  });
+
+  it('concurrent rotations for one user serialize: exactly ONE unconsumed EMAIL_VERIFY token survives', async () => {
+    const user = await createUser('race-rotate@credora-test.example');
+    const prior = await createToken(user.id, 'EMAIL_VERIFY'); // issued before both rotations
+    const db = new PrismaAuthDb(prisma);
+
+    const rawA = generateRawToken();
+    const rawB = generateRawToken();
+    // Both rotations target the SAME user and run concurrently — the user-row
+    // lock must serialize the consume/insert pairs; the invariant must hold
+    // regardless of which transaction commits first.
+    await Promise.all([
+      db.rotateVerificationToken({
+        userId: user.id,
+        tokenHash: hashToken(rawA),
+        expiresAt: new Date(now.getTime() + 24 * 60 * 60_000),
+        now,
+      }),
+      db.rotateVerificationToken({
+        userId: user.id,
+        tokenHash: hashToken(rawB),
+        expiresAt: new Date(now.getTime() + 24 * 60 * 60_000),
+        now,
+      }),
+    ]);
+
+    const rows = await prisma.authToken.findMany({
+      where: { userId: user.id, purpose: 'EMAIL_VERIFY' },
+    });
+    const survivor = rows.find((r) => r.consumedAt === null);
+    expect(survivor).toBeDefined();
+    if (!survivor) throw new Error('unreachable: asserted above');
+    // Exactly one live link, and it is one of the two just-issued tokens —
+    // never a pre-rotation one.
+    expect([hashToken(rawA), hashToken(rawB)]).toContain(survivor.tokenHash);
+    // Every other row — the prior token AND the losing rotation's token —
+    // is consumed.
+    for (const row of rows) {
+      if (row.tokenHash !== survivor.tokenHash) expect(row.consumedAt).not.toBeNull();
+    }
+    expect(rows.find((r) => r.tokenHash === prior.tokenHash)?.consumedAt).not.toBeNull();
+  });
+
+  it('rotateVerificationToken for a MISSING user persists nothing and does not throw', async () => {
+    const db = new PrismaAuthDb(prisma);
+    const ghostRaw = generateRawToken();
+    await expect(
+      db.rotateVerificationToken({
+        userId: 'no-such-user-id',
+        tokenHash: hashToken(ghostRaw),
+        expiresAt: new Date(now.getTime() + 24 * 60 * 60_000),
+        now,
+      }),
+    ).resolves.toBeUndefined();
+    const rows = await prisma.authToken.findMany({ where: { tokenHash: hashToken(ghostRaw) } });
+    expect(rows).toHaveLength(0); // enumeration-safe: no leak, no row
   });
 });

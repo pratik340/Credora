@@ -61,6 +61,31 @@ export class InMemoryAuthDb implements AuthDb {
     this.tokens.push({ id: `token_${this.nextId++}`, consumedAt: null, ...input });
   }
 
+  async rotateVerificationToken(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    now: Date;
+  }): Promise<void> {
+    // Mirrors the Prisma transaction: a missing user rotates nothing (the
+    // real impl's row lock finds no row and returns), then — atomically —
+    // every outstanding verify token is consumed and the fresh one created.
+    if (!this.users.has(input.userId)) return;
+    for (const t of this.tokens) {
+      if (t.userId === input.userId && t.purpose === 'EMAIL_VERIFY' && t.consumedAt === null) {
+        t.consumedAt = input.now;
+      }
+    }
+    this.tokens.push({
+      id: `token_${this.nextId++}`,
+      userId: input.userId,
+      tokenHash: input.tokenHash,
+      purpose: 'EMAIL_VERIFY',
+      expiresAt: input.expiresAt,
+      consumedAt: null,
+    });
+  }
+
   async findTokenOwner(tokenHash: string) {
     const row = this.tokens.find((t) => t.tokenHash === tokenHash);
     if (!row) return null;
