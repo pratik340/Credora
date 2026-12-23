@@ -9,6 +9,7 @@ import { PrismaProgressStore } from '@/lib/progress/store';
 import { captureDailySnapshot } from '@/lib/progress/service';
 import { toPlanSectionProps } from '@/lib/plan/view';
 import { toEngineInput } from '@/lib/profile/engine-input';
+import { logError } from '@/lib/logging/logger';
 import { DashboardView } from '@/components/dashboard/DashboardView';
 
 /**
@@ -48,7 +49,7 @@ export default async function DashboardPage() {
           asOf,
         );
       } catch (error) {
-        console.error('Dashboard snapshot capture failed:', error);
+        logError('dashboard_snapshot_capture_failed', error);
       }
       const plan = await new PrismaPlanStore(prisma).findLatestPlan(profile.id);
       view = (

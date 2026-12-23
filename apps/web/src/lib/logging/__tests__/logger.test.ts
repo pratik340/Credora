@@ -1,0 +1,164 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { logError, logEvent, redact, toSafeError } from '../logger';
+
+/**
+ * The logger's contract: one JSON object per line on stdout, level-filtered,
+ * and redaction that never lets a token-bearing URL, a password-shaped key,
+ * a session identifier, or a PAN reach the output.
+ */
+
+/** Capture raw stdout lines while `run` executes. */
+function captureStdout(run: () => void): string[] {
+  const lines: string[] = [];
+  const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  try {
+    run();
+  } finally {
+    write.mockRestore();
+  }
+  return lines;
+}
+
+function parsedLines(run: () => void): Record<string, unknown>[] {
+  return captureStdout(run).map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  delete process.env.LOG_LEVEL;
+});
+
+describe('redact()', () => {
+  it('drops a token-bearing URL query string but keeps the path', () => {
+    const out = redact({ link: 'https://credora.test/verify-email?token=SECRET-TOKEN&id=7' });
+    expect(out.link).toBe('https://credora.test/verify-email');
+    expect(JSON.stringify(out)).not.toContain('SECRET-TOKEN');
+  });
+
+  it('drops password-shaped keys (case-insensitive)', () => {
+    const out = redact({ Password: 'hunter2', userPassword: 'hunter2', passwordHash: 'x' });
+    expect(out).toEqual({});
+  });
+
+  it('drops session-shaped keys', () => {
+    const out = redact({ sessionId: 'sess_123', SESSION: 'sess_456' });
+    expect(out).toEqual({});
+  });
+
+  it('drops PAN-shaped values under a pan key, case-insensitively', () => {
+    const out = redact({ pan: 'ABCDE1234F', PAN: 'ABCDE1234F' });
+    expect(JSON.stringify(out)).not.toContain('ABCDE1234F');
+    expect(out).toEqual({});
+  });
+
+  it('scrubs query strings nested inside objects and arrays', () => {
+    const out = redact({
+      nested: { callback: 'https://credora.test/cb?token=SECRET' },
+      list: ['https://credora.test/reset-password?token=SECRET'],
+    });
+    expect(JSON.stringify(out)).not.toContain('SECRET');
+    expect(out.nested).toEqual({ callback: 'https://credora.test/cb' });
+    expect(out.list).toEqual(['https://credora.test/reset-password']);
+  });
+
+  it('leaves non-sensitive scalars untouched', () => {
+    const out = redact({ payments: 3, label: 'verify', ok: true });
+    expect(out).toEqual({ payments: 3, label: 'verify', ok: true });
+  });
+
+  it('does not mutate its input', () => {
+    const input = { link: 'https://credora.test/x?token=SECRET' };
+    redact(input);
+    expect(input.link).toBe('https://credora.test/x?token=SECRET');
+  });
+});
+
+describe('toSafeError()', () => {
+  it('emits only name, message, and digest from an Error', () => {
+    const error = new Error('boom');
+    error.stack = 'STACK-MUST-NOT-APPEAR';
+    Object.assign(error, { query: 'SELECT * FROM users' });
+    (error as { digest?: string }).digest = 'E123';
+
+    const safe = toSafeError(error);
+    expect(safe).toEqual({ name: 'Error', message: 'boom', digest: 'E123' });
+    expect(JSON.stringify(safe)).not.toContain('STACK-MUST-NOT-APPEAR');
+    expect(JSON.stringify(safe)).not.toContain('SELECT');
+  });
+
+  it('omits digest when absent — the line stays valid JSON', () => {
+    const safe = toSafeError(new Error('plain'));
+    expect(safe).toEqual({ name: 'Error', message: 'plain' });
+    expect('digest' in safe).toBe(false);
+  });
+
+  it('shapes a thrown non-Error into a valid line', () => {
+    expect(toSafeError('just a string')).toEqual({ name: 'NonError', message: 'just a string' });
+    expect(toSafeError(undefined)).toEqual({ name: 'NonError', message: 'undefined' });
+  });
+});
+
+describe('logger output', () => {
+  it('writes one parseable JSON object per line with ts, level, event', () => {
+    const lines = parsedLines(() => logEvent('test_event', { payments: 2 }));
+    expect(lines).toHaveLength(1);
+    const line = lines[0];
+    if (!line) throw new Error('expected one line');
+    expect(line.level).toBe('info');
+    expect(line.event).toBe('test_event');
+    expect(line.payments).toBe(2);
+    expect(typeof line.ts).toBe('string');
+    expect(new Date(String(line.ts)).toString()).not.toBe('Invalid Date');
+  });
+
+  it('passes event fields through redact()', () => {
+    const lines = parsedLines(() =>
+      logEvent('test_event', { link: 'https://credora.test/v?token=SECRET' }),
+    );
+    expect(JSON.stringify(lines)).not.toContain('SECRET');
+    // A sensitive key (verificationUrl) would be dropped entirely; a plain
+    // key keeps its value with the query string scrubbed.
+    expect(lines[0]?.link).toBe('https://credora.test/v');
+  });
+
+  it('logError emits only the safe error shape', () => {
+    const error = new Error('snapshot failed');
+    error.stack = 'STACK-MUST-NOT-APPEAR';
+    const lines = parsedLines(() => logError('test_error', error));
+    const line = lines[0];
+    if (!line) throw new Error('expected one line');
+    expect(line.level).toBe('error');
+    expect(line.event).toBe('test_error');
+    expect(line.error).toEqual({ name: 'Error', message: 'snapshot failed' });
+    expect(JSON.stringify(line)).not.toContain('STACK-MUST-NOT-APPEAR');
+  });
+
+  it('filters below the configured level', () => {
+    vi.stubEnv('LOG_LEVEL', 'error');
+    const lines = parsedLines(() => {
+      logEvent('info_event');
+      logError('error_event', new Error('kept'));
+    });
+    expect(lines.map((line) => line.event)).toEqual(['error_event']);
+  });
+
+  it('emits debug lines when LOG_LEVEL=debug', () => {
+    vi.stubEnv('LOG_LEVEL', 'debug');
+    const lines = parsedLines(() => logEvent('debug_event'));
+    expect(lines.map((line) => line.event)).toEqual(['debug_event']);
+  });
+
+  it('falls back to info for unset or invalid LOG_LEVEL', () => {
+    delete process.env.LOG_LEVEL;
+    vi.stubEnv('LOG_LEVEL', '');
+    const unset = parsedLines(() => logEvent('unset_event'));
+    expect(unset).toHaveLength(1);
+
+    vi.stubEnv('LOG_LEVEL', 'loud');
+    const invalid = parsedLines(() => logEvent('invalid_event'));
+    expect(invalid).toHaveLength(1);
+  });
+});

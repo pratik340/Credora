@@ -1,5 +1,6 @@
 import type { DataRightsDb, DeletionCounts } from './data-db';
 import { verifyPassword } from '../auth/password';
+import { logEvent } from '../logging/logger';
 
 /**
  * DPDP data-rights flows: export (access right) and self-serve deletion
@@ -46,7 +47,7 @@ export async function deleteAllMyData(
   if (!valid) return { ok: false, error: { code: 'INVALID_CREDENTIALS' } };
 
   const counts = await db.deleteUserTree(input.userId, new Date());
-  // Non-identifying operational log: counts only — no id, no email.
-  console.info('dpdp_data_deletion_completed', { ...counts });
+  // Non-identifying operational event: counts only — no id, no email.
+  logEvent('dpdp_data_deletion_completed', { ...counts });
   return { ok: true, counts };
 }

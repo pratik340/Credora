@@ -1,4 +1,5 @@
 import { hash, verify } from '@node-rs/argon2';
+import { logError } from '../logging/logger';
 
 /**
  * Argon2id password hashing. Memory-hard parameters pinned here as versioned
@@ -21,7 +22,7 @@ export async function verifyPassword(stored: string, password: string): Promise<
     return await verify(stored, password);
   } catch (err) {
     // Malformed stored hash is a data error, never a failed login.
-    console.error('Password verification failed on malformed hash', err);
+    logError('password_verify_malformed_hash', err);
     return false;
   }
 }
