@@ -5,7 +5,8 @@ import type { ReportCheckStore } from '../store';
 
 /**
  * In-memory ReportCheckStore mirroring the PrismaReportCheckStore's
- * semantics: findings-only persistence, and forkAndCreate forking the profile
+ * semantics: findings-only persistence with latest-1 retention (the fresh
+ * check is the profile's ONLY check), and forkAndCreate forking the profile
  * tree via the profile fake and attaching the findings to the FORK — never
  * the original (mirroring forkProfileTreeTx's same-transaction behavior).
  */
@@ -30,6 +31,11 @@ export class InMemoryReportCheckStore implements ReportCheckStore {
   async create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string> {
     const id = this.id();
     this.checks.set(id, { id, profileId, checkedAt, payload });
+    // Latest-1 retention, mirroring the Prisma store: the fresh check is
+    // the profile's only check — older rows are dropped.
+    for (const [key, check] of this.checks) {
+      if (key !== id && check.profileId === profileId) this.checks.delete(key);
+    }
     return id;
   }
 

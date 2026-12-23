@@ -20,7 +20,11 @@ import type { StoredReportCheckPayload, StoredReportCheckRecord } from './types'
 export interface ReportCheckStore {
   /** The profile's most recent check, any age. */
   findLatest(profileId: string): Promise<StoredReportCheckRecord | null>;
-  /** Persist one findings payload on a USER_ENTERED profile. */
+  /**
+   * Persist one findings payload on a USER_ENTERED profile. Latest-1
+   * retention: the insert prunes every older check for the profile inside
+   * the same transaction, so exactly one row survives.
+   */
   create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string>;
   /**
    * DEMO-firewall write: fork the profile tree and attach the findings to the
@@ -111,6 +115,16 @@ function parseStoredFinding(raw: unknown): StoredReportCheckPayload['findings'][
   };
 }
 
+/**
+ * Latest-1 retention: drop every other check for this profile so exactly one
+ * row — the fresh insert — survives. checkedAt stays the ordering column;
+ * when two checks share a checkedAt, the later-inserted row wins because the
+ * insert itself is never pruned.
+ */
+async function pruneOlderChecksTx(tx: Prisma.TransactionClient, profileId: string, keepId: string): Promise<unknown> {
+  return tx.reportCheck.deleteMany({ where: { profileId, id: { not: keepId } } });
+}
+
 export class PrismaReportCheckStore implements ReportCheckStore {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -129,11 +143,16 @@ export class PrismaReportCheckStore implements ReportCheckStore {
   }
 
   async create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string> {
-    const created = await this.prisma.reportCheck.create({
-      data: { profileId, checkedAt, findingsJson: payloadToPrisma(payload) },
-      select: { id: true },
+    // Insert and prune in ONE transaction: a partial state (new check plus
+    // stale history) is impossible — either both land or neither does.
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.reportCheck.create({
+        data: { profileId, checkedAt, findingsJson: payloadToPrisma(payload) },
+        select: { id: true },
+      });
+      await pruneOlderChecksTx(tx, profileId, created.id);
+      return created.id;
     });
-    return created.id;
   }
 
   async forkAndCreate(
@@ -147,6 +166,10 @@ export class PrismaReportCheckStore implements ReportCheckStore {
         data: { profileId: forkId, checkedAt, findingsJson: payloadToPrisma(payload) },
         select: { id: true },
       });
+      // A fork starts a fresh timeline (locked decision A4), so the pruner
+      // has nothing to delete today — keeping the call makes the latest-1
+      // invariant structural on every insert path.
+      await pruneOlderChecksTx(tx, forkId, created.id);
       return { forkId, checkId: created.id };
     });
   }
