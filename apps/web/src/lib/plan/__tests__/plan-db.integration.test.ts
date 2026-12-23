@@ -216,6 +216,44 @@ database('PostgreSQL integration — plan store concurrency and atomicity', () =
     expect(payments.every((payment) => payment.status === 'MISSED')).toBe(true); // status history preserved
   });
 
+  it('after the doneAt drop, items persist resolvedAt and round-trip a fork copy without doneAt', async () => {
+    // The 20261223160649 migration dropped ActionItem.doneAt; resolvedAt is
+    // the single resolution timestamp. Prove the post-migration contract on
+    // the real schema: no doneAt column, resolvedAt semantics intact, and
+    // the DEMO fork's plan copy round-trips without it.
+    const columns = await prisma.$queryRaw<{ column_name: string }[]>`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'ActionItem'`;
+    expect(columns.map((c) => c.column_name).sort()).toEqual(
+      ['expectedImpact', 'id', 'kind', 'payDownPaise', 'planId', 'priority', 'rationale', 'resolvedAt', 'ruleId', 'status'].sort(),
+    );
+
+    const { profileId } = await seedProfileWithCard();
+    const asOf = new Date('2026-12-15T10:00:00Z');
+    const planId = await createPlanOrThrow(profileId, asOf);
+    const item = (await prisma.actionItem.findFirst({ where: { planId, kind: 'PAY_OVERDUE' } }))!;
+
+    const now = new Date('2026-12-22T11:30:00Z');
+    const outcome = await store.transitionItem(item.id, 'DONE', now, false);
+    expect(outcome.ok).toBe(true);
+
+    // resolvedAt persists; the DEMO-firewall fork copies the active plan WITH
+    // its progress — the resolution timestamp round-trips through the copy
+    // and no doneAt exists on any row. (forkAndCreatePlan then supersedes
+    // that copy with the fork's new SUGGESTED plan, so the copy sits at
+    // DISMISSED — located by its DONE item, not by plan status.)
+    const { forkId } = await store.forkAndCreatePlan(profileId, asOf, ENGINE_VERSION, overdueItems());
+    const copiedItem = await prisma.actionItem.findFirstOrThrow({
+      where: { status: 'DONE', plan: { profileId: forkId } },
+    });
+    expect(copiedItem.kind).toBe('PAY_OVERDUE');
+    expect(copiedItem.resolvedAt?.getTime()).toBe(now.getTime()); // progress round-tripped through the fork copy
+    expect('doneAt' in copiedItem).toBe(false);
+    const original = (await store.findLatestPlan(profileId))!.items.find((candidate) => candidate.id === item.id)!;
+    expect(original.resolvedAt?.getTime()).toBe(now.getTime());
+    expect('doneAt' in original).toBe(false);
+  });
+
   it('a DEMO fork preserves the plan’s generatedAt and resolution on the fork uses it', async () => {
     const asOf = new Date('2026-12-15T10:00:00Z');
     const { profileId, cardId } = await seedProfileWithCard('DEMO');

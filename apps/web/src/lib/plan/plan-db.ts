@@ -137,7 +137,6 @@ function toPlanRow(plan: PrismaPlanWithItems): PlanRow {
       expectedImpact: item.expectedImpact,
       rationale: item.rationale,
       status: item.status,
-      doneAt: item.doneAt,
       resolvedAt: item.resolvedAt,
       payDownPaise: item.payDownPaise,
       ruleId: item.ruleId,

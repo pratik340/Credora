@@ -25,8 +25,6 @@ export interface PlanItemRow {
   /** The deterministic rule, in plain language (copied verbatim from the engine). */
   rationale: string;
   status: ItemStatus;
-  /** Superseded by resolvedAt; no longer written. Kept until the P3a review decides removal. */
-  doneAt: Date | null;
   /** Single resolution timestamp for DONE and SKIPPED alike. */
   resolvedAt: Date | null;
   /** Exact paise pay-down when kind = REDUCE_UTILIZATION. */
