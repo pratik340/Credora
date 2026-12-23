@@ -52,6 +52,22 @@ describe('GET /api/health', () => {
     expect(await response.json()).toEqual({ status: 'unavailable' });
   });
 
+  it('clears the timeout timer once the probe settles — success and failure', async () => {
+    vi.useFakeTimers();
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+
+    queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+    await GET();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    // The timer is gone: advancing past the deadline must not fire anything.
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    clearSpy.mockClear();
+    queryRaw.mockRejectedValue(new Error('db down'));
+    await GET();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('carries exactly one key in the body — success and failure', async () => {
     queryRaw.mockResolvedValue([]);
     const ok = await GET();

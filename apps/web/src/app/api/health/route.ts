@@ -13,8 +13,9 @@ const PROBE_TIMEOUT_MS = 2_000;
 
 export async function GET(): Promise<Response> {
   const probe = prisma.$queryRaw`SELECT 1`;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    setTimeout(() => reject(new Error('health probe timed out')), PROBE_TIMEOUT_MS);
+    timeoutId = setTimeout(() => reject(new Error('health probe timed out')), PROBE_TIMEOUT_MS);
   });
 
   try {
@@ -25,5 +26,9 @@ export async function GET(): Promise<Response> {
       { status: 'unavailable' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
+  } finally {
+    // A settled probe must not leave a live timer behind — clearing an
+    // already-fired timer is a harmless no-op, so this is safe on all paths.
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
 }
