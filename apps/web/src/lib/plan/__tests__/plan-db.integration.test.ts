@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaPlanStore } from '../plan-db';
 import { ENGINE_VERSION } from '@credora/engine';
 
@@ -21,10 +21,16 @@ import { ENGINE_VERSION } from '@credora/engine';
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const database = TEST_DATABASE_URL ? describe : describe.skip;
 
-const prismaOptions: Prisma.PrismaClientOptions = TEST_DATABASE_URL
-  ? { datasources: { db: { url: TEST_DATABASE_URL } } }
-  : {};
-const prisma = new PrismaClient(prismaOptions);
+// Prisma 7 requires an adapter at construction — pass the CI's build-time
+// placeholder when TEST_DATABASE_URL is absent so the constructor validates
+// while the suite stays skipped and never connects.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({
+    connectionString:
+      TEST_DATABASE_URL ??
+      'postgresql://placeholder:placeholder@localhost:5432/placeholder',
+  }),
+});
 
 database('PostgreSQL integration — plan store concurrency and atomicity', () => {
   const store = new PrismaPlanStore(prisma);

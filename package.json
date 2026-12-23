@@ -2,7 +2,7 @@
   "name": "credora",
   "version": "0.0.1",
   "private": true,
-  "description": "Credora — India-first credit health platform (MVP)",
+  "description": "Credora \u2014 India-first credit health platform (MVP)",
   "workspaces": [
     "apps/web",
     "packages/*"
@@ -24,11 +24,14 @@
   },
   "devDependencies": {
     "prettier": "^3.4.2",
-    "prisma": "^6.3.0",
+    "prisma": "^7.10.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "mysql2": "^3.24.7"
   }
 }

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaAuthDb } from '../auth-db';
 import { generateRawToken, hashToken } from '../tokens';
 
@@ -25,12 +25,16 @@ const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
 const database = TEST_DATABASE_URL ? describe : describe.skip;
 
 // Construct without connecting; when TEST_DATABASE_URL is absent the suite is
-// skipped and the client never touches a database. Built as one typed
-// PrismaClientOptions value — the datasources override is conditionally spread.
-const prismaOptions: Prisma.PrismaClientOptions = TEST_DATABASE_URL
-  ? { datasources: { db: { url: TEST_DATABASE_URL } } }
-  : {};
-const prisma = new PrismaClient(prismaOptions);
+// skipped and the client never dials a database. Prisma 7 requires an adapter
+// at construction — pass the CI's build-time placeholder when skipping so the
+// constructor validates without connecting.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({
+    connectionString:
+      TEST_DATABASE_URL ??
+      'postgresql://placeholder:placeholder@localhost:5432/placeholder',
+  }),
+});
 
 database('PostgreSQL integration — atomic auth transactions', () => {
   const now = new Date('2026-12-19T10:00:00Z');
