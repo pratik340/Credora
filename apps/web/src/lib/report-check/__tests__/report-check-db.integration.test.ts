@@ -157,6 +157,80 @@ database('PostgreSQL integration — report-check latest-1 retention', () => {
     expect(parseStoredPayload(bRows[0]!.findingsJson).findings[0]!.rule).toBe('RC-B-001');
   });
 
+  it('concurrent same-profile writes settle to exactly one surviving check — the newest', async () => {
+    const { profileId } = await seedProfile('concurrency-a');
+    const previousId = await store.create(profileId, payloadWith('RC-PREV-001', 'previous check'), new Date('2026-12-22T10:00:00Z'));
+
+    // Eight simultaneous writes to the SAME profile, all claiming the same
+    // checkedAt instant (what concurrent service-layer calls look like).
+    // "Newest" is the last-inserted row — the store's documented tiebreak
+    // when checkedAt values collide. Without per-profile serialization this
+    // race can interleave two pruners and leave ZERO rows (each deleteMany
+    // removes the other's insert before its own lands last), or strand an
+    // older insert; the lock must make both impossible.
+    const WRITERS = 8;
+    const sameInstant = new Date('2026-12-22T12:00:00Z');
+    const settled: number[] = [];
+    const results = await Promise.all(
+      Array.from({ length: WRITERS }, (_, i) =>
+        store
+          .create(profileId, payloadWith(`RC-RACE-${String(i).padStart(3, '0')}`, `racing check ${i}`), sameInstant)
+          .then((id) => {
+            settled.push(i); // resolution order == commit completion order
+            return { i, id };
+          }),
+      ),
+    );
+    expect(settled).toHaveLength(WRITERS);
+
+    const rows = await prisma.reportCheck.findMany({ where: { profileId } });
+    expect(rows).toHaveLength(1); // exactly one survivor — never zero, never two
+
+    // The survivor is the check that committed LAST: the newest write, not
+    // an arbitrary or older one. The seed check never survives a race.
+    const lastCommitted = results[settled[settled.length - 1]!]!;
+    expect(rows[0]!.id).toBe(lastCommitted.id);
+    expect(rows[0]!.id).not.toBe(previousId);
+    expect(parseStoredPayload(rows[0]!.findingsJson).findings[0]!.rule).toBe(`RC-RACE-${String(lastCommitted.i).padStart(3, '0')}`);
+
+    // findLatest agrees: the one surviving row is the profile's latest check.
+    const latest = await store.findLatest(profileId);
+    expect(latest).toMatchObject({ id: rows[0]!.id, profileId });
+  }, 30_000);
+
+  it('concurrent writes to DIFFERENT profiles never interfere — both profiles keep their own check', async () => {
+    const a = await seedProfile('concurrency-b');
+    const b = await seedProfile('concurrency-c');
+
+    // Interleave six simultaneous writes per profile in one Promise.all, so
+    // A's prunes and B's prunes run overlapping in real time. A's lock is on
+    // A's profile row, B's on B's — neither blocks nor deletes the other.
+    const sameInstant = new Date('2026-12-22T13:00:00Z');
+    const writes: Promise<unknown>[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      writes.push(
+        store.create(a.profileId, payloadWith(`RC-A-RACE-${i}`, `A racing ${i}`), sameInstant),
+        store.create(b.profileId, payloadWith(`RC-B-RACE-${i}`, `B racing ${i}`), sameInstant),
+      );
+    }
+    await Promise.all(writes);
+
+    // Each profile settles to exactly one row, and that row's findings
+    // belong to ITS profile's writers — A never pruned B's findings and
+    // B never pruned A's (cross-profile isolation, provable via the rule).
+    const aRows = await prisma.reportCheck.findMany({ where: { profileId: a.profileId } });
+    const bRows = await prisma.reportCheck.findMany({ where: { profileId: b.profileId } });
+    expect(aRows).toHaveLength(1);
+    expect(bRows).toHaveLength(1);
+    expect(parseStoredPayload(aRows[0]!.findingsJson).findings[0]!.rule).toMatch(/^RC-A-RACE-/);
+    expect(parseStoredPayload(bRows[0]!.findingsJson).findings[0]!.rule).toMatch(/^RC-B-RACE-/);
+
+    // Both profiles still have a check: neither profile's retention wiped
+    // the other's history.
+    expect(await store.findLatest(a.profileId)).toMatchObject({ profileId: a.profileId });
+    expect(await store.findLatest(b.profileId)).toMatchObject({ profileId: b.profileId });
+  }, 30_000);
+
   it('ownership re-derivation still rejects a foreign profileId', async () => {
     const { profileId, userId } = await seedProfile('retention-owner');
 
