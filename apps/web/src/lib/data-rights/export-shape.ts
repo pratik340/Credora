@@ -14,7 +14,9 @@ import type { Prisma } from '@prisma/client';
 
 export const exportUserSelect = {
   email: true,
+  phone: true,
   createdAt: true,
+  emailVerifiedAt: true,
   consents: {
     orderBy: { grantedAt: 'asc' },
     // Consent trail only — the DATA_DELETION record is included with its
@@ -123,7 +125,12 @@ export type ExportUserRow = Prisma.UserGetPayload<{ select: typeof exportUserSel
 export interface DataExport {
   formatVersion: 1;
   exportedAt: string;
-  user: { email: string; createdAt: string };
+  user: {
+    email: string;
+    phone: string | null;
+    createdAt: string;
+    emailVerifiedAt: string | null;
+  };
   consents: ExportedConsent[];
   profiles: ExportedProfile[];
 }
@@ -306,7 +313,12 @@ export function buildDataExport(user: ExportUserRow, exportedAt: Date): DataExpo
   return {
     formatVersion: 1,
     exportedAt: exportedAt.toISOString(),
-    user: { email: user.email, createdAt: user.createdAt.toISOString() },
+    user: {
+      email: user.email,
+      phone: user.phone,
+      createdAt: user.createdAt.toISOString(),
+      emailVerifiedAt: iso(user.emailVerifiedAt),
+    },
     consents: user.consents.map((consent) => ({
       kind: consent.kind,
       grantedAt: consent.grantedAt.toISOString(),

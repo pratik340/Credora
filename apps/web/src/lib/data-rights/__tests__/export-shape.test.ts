@@ -14,7 +14,9 @@ const now = new Date('2026-12-23T10:00:00Z');
 function rowFixture(): ExportUserRow {
   return {
     email: 'user@example.com',
+    phone: '+919812345678',
     createdAt: new Date('2026-01-01T00:00:00Z'),
+    emailVerifiedAt: new Date('2026-01-01T00:10:00Z'),
     consents: [
       {
         kind: 'TERMS',
@@ -169,6 +171,26 @@ describe('buildDataExport', () => {
     expect(json).not.toContain('tokenHash');
   });
 
+  it('exports the user object with phone and emailVerifiedAt, never credentials', () => {
+    const doc = buildDataExport(rowFixture(), now);
+    expect(doc.user).toEqual({
+      email: 'user@example.com',
+      phone: '+919812345678',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      emailVerifiedAt: '2026-01-01T00:10:00.000Z',
+    });
+    const unverified = buildDataExport(
+      { ...rowFixture(), phone: null, emailVerifiedAt: null },
+      now,
+    );
+    expect(unverified.user.phone).toBeNull();
+    expect(unverified.user.emailVerifiedAt).toBeNull();
+    const json = JSON.stringify(doc);
+    expect(json).not.toContain('passwordHash');
+    expect(json).not.toContain('sessionVersion');
+    expect(json).not.toContain('tokenHash');
+  });
+
   it('serializes dates as ISO strings', () => {
     const doc = buildDataExport(rowFixture(), now);
     expect(doc.exportedAt).toBe('2026-12-23T10:00:00.000Z');
@@ -190,9 +212,9 @@ describe('buildDataExport', () => {
     expect(must(profile.reportChecks[0]).findingsJson).toEqual([]);
   });
 
-  it('the select shape exports email, consent trail, and profile data only', () => {
+  it('the select shape exports user fields, consent trail, and profile data only', () => {
     const keys = Object.keys(exportUserSelect);
-    expect(keys).toEqual(['email', 'createdAt', 'consents', 'profiles']);
+    expect(keys).toEqual(['email', 'phone', 'createdAt', 'emailVerifiedAt', 'consents', 'profiles']);
     const consentKeys = Object.keys((exportUserSelect.consents as { select: object }).select);
     expect(consentKeys).toEqual(['kind', 'grantedAt', 'revokedAt']);
   });

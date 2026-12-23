@@ -386,11 +386,22 @@ database('PostgreSQL integration — DPDP data rights', () => {
   it('the export contains exactly the requesting user’s records — cross-user isolation, both sources, string money', async () => {
     const passwordHash = 'seed-hash-not-real';
     const userA = await prisma.user.create({
-      data: { email: 'exporter@credora-test.example', passwordHash },
+      data: {
+        email: 'exporter@credora-test.example',
+        passwordHash,
+        phone: '+911111111111',
+        emailVerifiedAt: seededAt(0),
+      },
       select: { id: true },
     });
     const userB = await prisma.user.create({
-      data: { email: 'other@credora-test.example', passwordHash },
+      data: {
+        email: 'other@credora-test.example',
+        passwordHash,
+        phone: '+919999999999',
+        // B verified, A not — the export must reflect only the caller.
+        emailVerifiedAt: null,
+      },
       select: { id: true },
     });
     await seedUserTree(userA.id);
@@ -429,6 +440,11 @@ database('PostgreSQL integration — DPDP data rights', () => {
 
     // Own data present — both DEMO and USER_ENTERED, with all relations.
     expect(doc.user.email).toBe('exporter@credora-test.example');
+    // Personal account fields: exactly the requesting user's, never B's.
+    expect(doc.user.phone).toBe('+911111111111');
+    expect(doc.user.emailVerifiedAt).toBe(seededAt(0).toISOString());
+    expect(json).not.toContain('+919999999999');
+    expect(json).not.toContain('other@credora-test.example');
     expect(doc.profiles.map((p) => p.source).sort()).toEqual(['DEMO', 'USER_ENTERED']);
     expect(doc.profiles.flatMap((p) => p.accounts).map((a) => a.lender)).toContain('Sample Bank');
 
