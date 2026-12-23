@@ -8,11 +8,13 @@ import { VerifyEmailPanel } from '@/components/auth/VerifyEmailPanel';
  * hydration mismatch. The panel shows an explicit button and calls
  * verifyEmailAction only on user interaction, never on render or GET.
  */
-export default function VerifyEmailPage({
+export default async function VerifyEmailPage({
   searchParams,
 }: {
-  searchParams?: { [key: string]: string | string[] | undefined };
+  // Next 16: searchParams is a Promise on the server.
+  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const token = typeof searchParams?.token === 'string' ? searchParams.token : null;
+  const resolved = await searchParams;
+  const token = typeof resolved?.token === 'string' ? resolved.token : null;
   return <VerifyEmailPanel token={token} />;
 }
