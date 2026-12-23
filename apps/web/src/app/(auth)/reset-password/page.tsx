@@ -7,12 +7,14 @@ import { ResetPasswordPanel, ResetPasswordMissingToken } from '@/components/auth
  * hydration mismatch. The token is consumed ONLY when the user submits the
  * reset form via resetPasswordAction — never on render or GET.
  */
-export default function ResetPasswordPage({
+export default async function ResetPasswordPage({
   searchParams,
 }: {
-  searchParams?: { [key: string]: string | string[] | undefined };
+  // Next 16: searchParams is a Promise on the server.
+  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const token = typeof searchParams?.token === 'string' ? searchParams.token : null;
+  const resolved = await searchParams;
+  const token = typeof resolved?.token === 'string' ? resolved.token : null;
   if (token === null) return <ResetPasswordMissingToken />;
   return <ResetPasswordPanel token={token} />;
 }

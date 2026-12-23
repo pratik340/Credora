@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_RULES, analyzeProfile } from '@credora/engine';
@@ -340,7 +340,11 @@ describe('action plan card — active plan', () => {
   it('clears the pending marker and settles normally on a resolved action', async () => {
     const onSettled = vi.fn();
     const { result } = renderHook(() => usePlanActionRunner(onSettled));
-    await result.current.run('generate', () => Promise.resolve({ ok: true, message: 'done' }));
+    // React 19 + RTL 16: state updates from the awaited run() must settle
+    // inside an act scope, or they defer past the assertions below.
+    await act(async () => {
+      await result.current.run('generate', () => Promise.resolve({ ok: true, message: 'done' }));
+    });
     expect(result.current.pendingStep).toBeNull();
     expect(result.current.outcome).toEqual({ ok: true, message: 'done' });
     expect(onSettled).toHaveBeenCalledTimes(1);

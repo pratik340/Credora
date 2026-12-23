@@ -72,30 +72,41 @@ describe('verify-email confirmation gate', () => {
 });
 
 describe('verify-email page (server searchParams)', () => {
-  it('renders the confirmation gate for a token in the search params without consuming it', () => {
+  // Next 16: the page receives searchParams as a Promise — these tests hand
+  // it exactly what the App Router delivers at runtime.
+  it('renders the confirmation gate for a token in the search params without consuming it', async () => {
     mockVerifyAction.mockResolvedValue({ ok: true, message: 'Email verified.' });
-    render(<VerifyEmailPage searchParams={{ token: 'tok_abcdefabcdefabcdef' }} />);
+    // Next 16 + RSC test pattern: the page is an async server component, so
+    // the test awaits the page function itself (with the App Router's
+    // Promise-shaped searchParams) and renders the settled element tree.
+    const element = await VerifyEmailPage({
+      searchParams: Promise.resolve({ token: 'tok_abcdefabcdefabcdef' }),
+    });
+    render(element);
 
     expect(mockVerifyAction).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /verify my email/i })).toBeTruthy();
   });
 
-  it('renders the recovery state when the token is missing (empty or array-valued)', () => {
-    const { container: empty } = render(<VerifyEmailPage searchParams={{}} />);
+  it('renders the recovery state when the token is missing (empty or array-valued)', async () => {
+    const emptyElement = await VerifyEmailPage({ searchParams: Promise.resolve({}) });
+    const { container: empty } = render(emptyElement);
     expect(empty.textContent).toMatch(/missing its verification code/i);
 
     cleanup();
 
-    const { container: arrayToken } = render(
-      <VerifyEmailPage searchParams={{ token: ['tok_a', 'tok_b'] }} />,
-    );
+    const arrayElement = await VerifyEmailPage({
+      searchParams: Promise.resolve({ token: ['tok_a', 'tok_b'] }),
+    });
+    const { container: arrayToken } = render(arrayElement);
     expect(arrayToken.textContent).toMatch(/missing its verification code/i);
   });
 
-  it('renders identically to the panel for the same token (server/client consistency)', () => {
-    const { container: fromPage, unmount: unmountPage } = render(
-      <VerifyEmailPage searchParams={{ token: 'tok_abcdefabcdefabcdef' }} />,
-    );
+  it('renders identically to the panel for the same token (server/client consistency)', async () => {
+    const element = await VerifyEmailPage({
+      searchParams: Promise.resolve({ token: 'tok_abcdefabcdefabcdef' }),
+    });
+    const { container: fromPage, unmount: unmountPage } = render(element);
     const pageHtml = fromPage.innerHTML; // capture BEFORE unmount empties the container
     unmountPage();
     const { container: fromPanel } = render(
