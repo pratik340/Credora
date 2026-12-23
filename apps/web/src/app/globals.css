@@ -109,6 +109,30 @@ body {
   padding: 1.5rem 1rem;
 }
 
+.app-nav a[aria-current='page'] {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Skip link: hidden offscreen until keyboard-focused, then pinned over the
+   header when focused. */
+.skip-link {
+  position: fixed;
+  top: -100vh;
+  left: 1rem;
+  z-index: 100;
+  padding: 0.5rem 1rem;
+  background: #1a5fb4;
+  color: #ffffff;
+}
+
+.skip-link:focus-visible {
+  top: 0;
+  outline: 2px solid #1a5fb4;
+  outline-offset: 2px;
+}
+
 .link-button {
   background: none;
   border: none;
