@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryAuthDb } from './fake-db';
 import { MailSender, OutgoingMail } from '../../mail/mail-sender';
 import { RateLimiter } from '../rate-limit';
-import { AuthCtx, registerUser } from '../service';
+import { AuthCtx, registerUser, verifyEmail } from '../service';
 
 /**
  * Consent-gate contract (P5 PR-C): consent rows exist ONLY for a registration
@@ -77,12 +77,31 @@ describe('registration consent gate (P5)', () => {
     expect(db.consents).toEqual([]);
   });
 
-  it('never records consent on the already-registered path (no account created)', async () => {
+  it('never records consent on the already-registered paths (no account created)', async () => {
     const { ctx, db, mailer } = makeCtx();
     await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const consentsBefore = db.consents.length;
     const usersBefore = db.users.size;
 
+    // Unverified re-registration takes the failed-delivery recovery path
+    // (a fresh verification link) — still no new user, still no new consent.
+    const recovery = await registerUser(
+      { email: EMAIL, password: 'different 999', ip: '5.6.7.8', acceptedTerms: true },
+      ctx,
+    );
+    expect(recovery).toEqual({ ok: true });
+    expect(db.users.size).toBe(usersBefore);
+    expect(db.consents.length).toBe(consentsBefore);
+    expect(mailer.sent.at(-1)?.kind).toBe('verify');
+
+    // After verification, a further registration gets the notice mail —
+    // again no new user, no new consent. The rotation consumed the original
+    // link, so verify with the LATEST verification mail (the recovery one).
+    const recoveryMail = mailer.sent.filter((m) => m.kind === 'verify').at(-1);
+    await verifyEmail(
+      recoveryMail?.kind === 'verify' ? recoveryMail.verificationUrl.split('token=')[1] ?? '' : '',
+      ctx,
+    );
     const second = await registerUser(
       { email: EMAIL, password: 'different 999', ip: '5.6.7.8', acceptedTerms: true },
       ctx,

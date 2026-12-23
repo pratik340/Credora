@@ -272,13 +272,13 @@ describe('failed-delivery recovery (unverified re-registration)', () => {
     const flaky = new OnDemandFailingMailer();
     flaky.shouldFail = true;
     await expect(
-      registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, { ...ctx, mailer: flaky }),
+      registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, { ...ctx, mailer: flaky }),
     ).rejects.toBeInstanceOf(MailDeliveryError);
     // The user persisted, but no verification mail ever went out.
     expect((await db.findUserByEmail(EMAIL))?.emailVerifiedAt).toBeNull();
 
     flaky.shouldFail = false;
-    const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, { ...ctx, mailer: flaky });
+    const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, { ...ctx, mailer: flaky });
     expect(retry).toEqual({ ok: true }); // identical shape to a fresh registration
     const recoveryMail = flaky.sent.at(-1);
     expect(recoveryMail?.kind).toBe('verify');
@@ -300,7 +300,7 @@ describe('failed-delivery recovery (unverified re-registration)', () => {
       expiresAt: new Date(ctx.now.getTime() + EMAIL_VERIFY_TTL_MS),
     });
 
-    const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '5.6.7.8' }, ctx);
+    const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '5.6.7.8', acceptedTerms: true }, ctx);
     expect(retry).toEqual({ ok: true });
 
     // Old link is dead — consumed by the rotation.
@@ -316,12 +316,12 @@ describe('failed-delivery recovery (unverified re-registration)', () => {
 
   it('register responses are identical for unknown, unverified, and verified addresses', async () => {
     const { ctx, mailer } = makeCtx();
-    const fresh = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
-    const unverifiedRetry = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8' }, ctx);
+    const fresh = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
+    const unverifiedRetry = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8', acceptedTerms: true }, ctx);
     const mail = mailer.sent[0];
     await verifyEmail(mail?.kind === 'verify' ? mail.verificationUrl.split('token=')[1] ?? '' : '', ctx);
-    const verifiedRetry = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8' }, ctx);
-    const unknown = await registerUser({ email: 'ghost@credora.example', password: PASSWORD, ip: '5.6.7.8' }, ctx);
+    const verifiedRetry = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8', acceptedTerms: true }, ctx);
+    const unknown = await registerUser({ email: 'ghost@credora.example', password: PASSWORD, ip: '5.6.7.8', acceptedTerms: true }, ctx);
 
     expect(unverifiedRetry).toEqual(fresh);
     expect(verifiedRetry).toEqual(fresh);
@@ -330,10 +330,10 @@ describe('failed-delivery recovery (unverified re-registration)', () => {
 
   it('rate-limits repeated unverified re-registration attempts (both dimensions enforced)', async () => {
     const { ctx, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const results = [];
     for (let i = 0; i < 5; i += 1) {
-      results.push(await registerUser({ email: EMAIL, password: PASSWORD, ip: `5.6.7.${i}` }, ctx));
+      results.push(await registerUser({ email: EMAIL, password: PASSWORD, ip: `5.6.7.${i}`, acceptedTerms: true }, ctx));
     }
     // 1 initial + 4 retries allowed (5 per account), the 6th attempt blocked.
     const fifth = results[3];
