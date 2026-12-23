@@ -105,6 +105,49 @@ database('PostgreSQL integration — atomic profile creation', () => {
     expect(String(previous.monthlyIncomePaise)).toBe('400000');
   });
 
+  it('concurrent creation for the same user serializes — exactly one isCurrent=true survives both', { timeout: 15_000 }, async () => {
+    const user = await createUser('concurrent'); // no seed profile: the first-creation race is the sharpest case
+
+    // Two SEPARATE Prisma clients — each $transaction takes its own pooled
+    // connection, so the two createProfile calls are genuinely independent,
+    // overlapping transactions (no shared client queue). The hold seam keeps
+    // T1 open after its create until T2 has run its demote/create pair
+    // against the pre-T1 snapshot. Without the user-row lock BOTH new
+    // profiles commit isCurrent=true — the exact review finding; with it, T2
+    // blocks on the locked user row until T1 commits and serializes behind
+    // it. If T2 is blocked on the lock (the fix working) it can never
+    // signal, so T1 releases after a bounded wait instead of deadlocking.
+    let t2ReachedCreate!: () => void;
+    const t2Signalled = new Promise<void>((resolve) => { t2ReachedCreate = resolve; });
+    const t2OrTimeout = Promise.race([
+      t2Signalled,
+      new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+    ]);
+
+    const client1 = new PrismaClient({ adapter: new PrismaPg({ connectionString: TEST_DATABASE_URL! }) });
+    const client2 = new PrismaClient({ adapter: new PrismaPg({ connectionString: TEST_DATABASE_URL! }) });
+    try {
+      const heldStore = new PrismaProfileStore(client1, null, () => t2OrTimeout);
+      const signallingStore = new PrismaProfileStore(client2, null, async () => { t2ReachedCreate(); });
+
+      const [firstId, secondId] = await Promise.all([
+        heldStore.createProfile(user.id, { score: 700, isThinFile: false, monthlyIncomePaise: 700_000n }),
+        signallingStore.createProfile(user.id, { score: 720, isThinFile: false, monthlyIncomePaise: 750_000n }),
+      ]);
+      expect(firstId).not.toBe(secondId); // both creations succeeded as history
+
+      const profiles = await profilesOf(user.id);
+      expect(profiles).toHaveLength(2);
+      const current = profiles.filter((p) => p.isCurrent);
+      expect(current).toHaveLength(1); // exactly one live profile after both settle
+      // The survivor is one of the two new profiles — never a phantom state.
+      expect([firstId, secondId]).toContain(current[0]!.id);
+    } finally {
+      await client1.$disconnect();
+      await client2.$disconnect();
+    }
+  });
+
   it('a failure after the demote but before the create rolls back the ENTIRE transaction', async () => {
     const user = await createUser('rollback');
     const previousId = await seedCurrentProfile(user.id, 650, 400_000n);

@@ -336,10 +336,16 @@ export class PrismaProfileStore implements ProfileStore {
    * after the demote, before the create — proving the rollback on a real
    * database. Production code never passes this; the default null keeps the
    * transaction intact.
+   *
+   * `testHoldAfterCreate` is the concurrency-test seam: awaited inside the
+   * transaction right after the create, so a test can hold one transaction
+   * open while a second one runs — a deterministic overlap no amount of
+   * Promise.all timing luck reproduces. Production never passes it.
    */
   constructor(
     private readonly prisma: PrismaClient,
     private readonly testFailInTx: 'beforeCreate' | null = null,
+    private readonly testHoldAfterCreate?: () => Promise<void>,
   ) {}
 
   async findCurrentProfile(userId: string): Promise<ProfileRow | null> {
@@ -372,6 +378,16 @@ export class PrismaProfileStore implements ProfileStore {
     // ONE transaction: if the create fails, the demote rolls back with it —
     // the user is never left without a current profile.
     return this.prisma.$transaction(async (tx) => {
+      // Per-user serialization (review fix): lock the user row FIRST, so two
+      // concurrent creations for the same user cannot interleave the
+      // demote/create pair under READ COMMITTED — the second transaction
+      // blocks until the first commits, then demotes the first's profile
+      // instead of racing it. Matches the rotateVerificationToken row-lock
+      // precedent in auth-db.ts. Parameterized tagged-template SQL only; the
+      // userId never enters the query as text.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      if (locked.length === 0) throw new Error('User to create a profile for not found');
       await tx.creditProfile.updateMany({ where: { userId, isCurrent: true }, data: { isCurrent: false } });
       if (this.testFailInTx === 'beforeCreate') {
         throw new Error('injected mid-transaction failure (test seam)');
@@ -379,6 +395,7 @@ export class PrismaProfileStore implements ProfileStore {
       const created = await tx.creditProfile.create({
         data: { userId, source: 'USER_ENTERED', isCurrent: true, ...basicsToPrisma(basics) },
       });
+      if (this.testHoldAfterCreate) await this.testHoldAfterCreate();
       return created.id;
     });
   }
