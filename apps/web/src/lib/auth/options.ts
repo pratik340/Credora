@@ -19,7 +19,13 @@ function requestIp(req: unknown): string {
 }
 
 export const authOptions: NextAuthOptions = {
-  session: { strategy: 'jwt' },
+  session: {
+    strategy: 'jwt',
+    // Locked decision (P5): 7 days for a financial-data product. The JWT is
+    // still invalidated early by sessionVersion checks in the callbacks below
+    // (password reset bumps the version and revokes every live token).
+    maxAge: 7 * 24 * 60 * 60,
+  },
   providers: [
     Credentials({
       name: 'Email',
