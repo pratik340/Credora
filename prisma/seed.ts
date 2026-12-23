@@ -8,8 +8,12 @@
  * Phase 0 ships the guarded skeleton so `prisma:seed` exists and is safe.
  */
 import { PrismaClient, ProfileSource } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 
-const prisma = new PrismaClient();
+// Prisma 7: connections go through the pg driver adapter, URL from DATABASE_URL.
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
 
 async function main(): Promise<void> {
   const demoEmail = 'demo@credora.example';

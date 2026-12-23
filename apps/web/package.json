@@ -14,9 +14,11 @@
   "dependencies": {
     "@credora/engine": "*",
     "@node-rs/argon2": "^2.0.2",
-    "@prisma/client": "^6.3.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "next": "^14.2.23",
     "next-auth": "^4.24.11",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zod": "^3.24.1"
