@@ -218,10 +218,11 @@ describe('review fix 3 — BOTH rate-limit dimensions on all three flows', () =>
     const { ctx, mailer } = makeCtx();
     await registerUser({ email: EMAIL, password: PASSWORD, ip: '10.3.0.1' }, ctx);
     for (let i = 0; i < 4; i += 1) {
-      // Already-registered path — still consumes the account bucket.
+      // Already-registered path (account is UNVERIFIED, so each retry re-issues
+      // a verification link — failed-delivery recovery) — still consumes the account bucket.
       const r = await registerUser({ email: EMAIL, password: PASSWORD, ip: `10.3.1.${i}` }, ctx);
       expect(r.ok).toBe(true);
-      expect(mailer.sent.at(-1)?.kind).toBe('already-registered');
+      expect(mailer.sent.at(-1)?.kind).toBe('verify');
     }
     const sixth = await registerUser({ email: EMAIL, password: PASSWORD, ip: '10.3.2.1' }, ctx);
     expect(sixth).toEqual({ ok: false, error: { code: 'RATE_LIMITED', retryAfterMs: expect.any(Number) } }); // new IP, same email

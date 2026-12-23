@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryAuthDb } from './fake-db';
-import { MailSender, OutgoingMail } from '../../mail/mail-sender';
+import { MailDeliveryError, MailSender, OutgoingMail } from '../../mail/mail-sender';
 import { RateLimiter } from '../rate-limit';
 import {
   AuthCtx,
@@ -10,11 +10,21 @@ import {
   resetPassword,
   verifyEmail,
 } from '../service';
-import { generateRawToken, hashToken } from '../tokens';
+import { EMAIL_VERIFY_TTL_MS, generateRawToken, hashToken } from '../tokens';
 
 class RecordingMailer implements MailSender {
   readonly sent: OutgoingMail[] = [];
   async send(mail: OutgoingMail): Promise<void> {
+    this.sent.push(mail);
+  }
+}
+
+/** Records successful sends; throws on demand to simulate Resend outages. */
+class OnDemandFailingMailer implements MailSender {
+  readonly sent: OutgoingMail[] = [];
+  shouldFail = false;
+  async send(mail: OutgoingMail): Promise<void> {
+    if (this.shouldFail) throw new MailDeliveryError('PROVIDER', 'provider down (test)');
     this.sent.push(mail);
   }
 }
@@ -137,6 +147,10 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
   it('registration of an existing email sends a notice and creates nothing (no enumeration)', async () => {
     const { ctx, db, mailer } = makeCtx();
     await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    // Verify first — an UNVERIFIED re-registration re-issues a link instead
+    // (failed-delivery recovery); only a VERIFIED address gets the notice.
+    const mail = mailer.sent[0];
+    await verifyEmail(mail?.kind === 'verify' ? mail.verificationUrl.split('token=')[1] ?? '' : '', ctx);
     const before = db.users.size;
 
     const second = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8' }, ctx);
@@ -249,6 +263,84 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
     expect(last?.ok).toBe(false);
     expect(last?.ok === false && last.error.code).toBe('RATE_LIMITED');
     expect(mailer.sent.filter((m) => m.kind === 'reset').length).toBeLessThan(6);
+  });
+});
+
+describe('failed-delivery recovery (unverified re-registration)', () => {
+  it('a failed first delivery is an explicit error; re-registering recovers with a fresh link', async () => {
+    const { ctx, db } = makeCtx();
+    const flaky = new OnDemandFailingMailer();
+    flaky.shouldFail = true;
+    await expect(
+      registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, { ...ctx, mailer: flaky }),
+    ).rejects.toBeInstanceOf(MailDeliveryError);
+    // The user persisted, but no verification mail ever went out.
+    expect((await db.findUserByEmail(EMAIL))?.emailVerifiedAt).toBeNull();
+
+    flaky.shouldFail = false;
+    const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, { ...ctx, mailer: flaky });
+    expect(retry).toEqual({ ok: true }); // identical shape to a fresh registration
+    const recoveryMail = flaky.sent.at(-1);
+    expect(recoveryMail?.kind).toBe('verify');
+    expect(recoveryMail?.kind === 'verify' && recoveryMail.to).toBe(EMAIL);
+  });
+
+  it('rotates tokens on recovery: the old link dies, the fresh one works exactly once', async () => {
+    const { ctx, db, mailer } = makeCtx();
+    // Simulate attempt 1 exactly as the failure leaves it: user + token row
+    // persisted, mail never delivered (raw token known from our side only).
+    await db.createUser({ email: EMAIL, passwordHash: 'irrelevant-for-this-test' });
+    const user = await db.findUserByEmail(EMAIL);
+    if (!user) throw new Error('user should exist');
+    const oldRaw = generateRawToken();
+    await db.createToken({
+      userId: user.id,
+      tokenHash: hashToken(oldRaw),
+      purpose: 'EMAIL_VERIFY',
+      expiresAt: new Date(ctx.now.getTime() + EMAIL_VERIFY_TTL_MS),
+    });
+
+    const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '5.6.7.8' }, ctx);
+    expect(retry).toEqual({ ok: true });
+
+    // Old link is dead — consumed by the rotation.
+    expect(await verifyEmail(oldRaw, ctx)).toEqual({ ok: false, error: { code: 'INVALID_TOKEN' } });
+
+    // Fresh link verifies exactly once.
+    const freshMail = mailer.sent.at(-1);
+    const fresh = freshMail?.kind === 'verify' ? freshMail.verificationUrl.split('token=')[1] ?? '' : '';
+    expect(fresh).not.toBe('');
+    expect((await verifyEmail(fresh, ctx)).ok).toBe(true);
+    expect(await verifyEmail(fresh, ctx)).toEqual({ ok: false, error: { code: 'INVALID_TOKEN' } });
+  });
+
+  it('register responses are identical for unknown, unverified, and verified addresses', async () => {
+    const { ctx, mailer } = makeCtx();
+    const fresh = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    const unverifiedRetry = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8' }, ctx);
+    const mail = mailer.sent[0];
+    await verifyEmail(mail?.kind === 'verify' ? mail.verificationUrl.split('token=')[1] ?? '' : '', ctx);
+    const verifiedRetry = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8' }, ctx);
+    const unknown = await registerUser({ email: 'ghost@credora.example', password: PASSWORD, ip: '5.6.7.8' }, ctx);
+
+    expect(unverifiedRetry).toEqual(fresh);
+    expect(verifiedRetry).toEqual(fresh);
+    expect(unknown).toEqual(fresh);
+  });
+
+  it('rate-limits repeated unverified re-registration attempts (both dimensions enforced)', async () => {
+    const { ctx, mailer } = makeCtx();
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    const results = [];
+    for (let i = 0; i < 5; i += 1) {
+      results.push(await registerUser({ email: EMAIL, password: PASSWORD, ip: `5.6.7.${i}` }, ctx));
+    }
+    // 1 initial + 4 retries allowed (5 per account), the 6th attempt blocked.
+    const fifth = results[3];
+    const sixth = results[4];
+    expect(fifth?.ok).toBe(true);
+    expect(sixth?.ok === false && sixth.error.code).toBe('RATE_LIMITED');
+    expect(mailer.sent.filter((m) => m.kind === 'verify').length).toBeLessThan(6);
   });
 });
 

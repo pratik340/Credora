@@ -159,4 +159,33 @@ database('PostgreSQL integration — atomic auth transactions', () => {
     expect(afterSibling?.consumedAt).not.toBeNull();
     expect(hashToken(raw)).toBe(tokenHash); // sanity: the retried token is the same one
   });
+
+  it('rotateVerificationToken consumes every outstanding verify token and creates the fresh one atomically', async () => {
+    const user = await createUser('rotate-verify@credora-test.example');
+    const first = await createToken(user.id, 'EMAIL_VERIFY');
+    const second = await createToken(user.id, 'EMAIL_VERIFY'); // another outstanding link
+    const db = new PrismaAuthDb(prisma);
+
+    const freshRaw = generateRawToken();
+    await db.rotateVerificationToken({
+      userId: user.id,
+      tokenHash: hashToken(freshRaw),
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60_000),
+      now,
+    });
+
+    // Both old links died with the rotation...
+    for (const old of [first, second]) {
+      const row = await prisma.authToken.findUnique({ where: { tokenHash: old.tokenHash } });
+      expect(row?.consumedAt).not.toBeNull();
+      expect(
+        await db.verifyEmailAtomically({ tokenHash: old.tokenHash, now }),
+      ).toBeNull();
+    }
+    // ...and the fresh one verifies exactly once.
+    const freshRow = await prisma.authToken.findUnique({ where: { tokenHash: hashToken(freshRaw) } });
+    expect(freshRow?.consumedAt).toBeNull();
+    expect(await db.verifyEmailAtomically({ tokenHash: hashToken(freshRaw), now })).toEqual({ userId: user.id });
+    expect(await db.verifyEmailAtomically({ tokenHash: hashToken(freshRaw), now })).toBeNull();
+  });
 });
