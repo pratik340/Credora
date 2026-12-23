@@ -1,16 +1,14 @@
 'use client';
 
-import { useEffect } from 'react';
-
 /**
  * Route-segment error boundary (App Router `error.tsx`). Catches render-time
  * failures the in-page try/catch pattern cannot reach (layout errors, throws
  * outside the guarded fetches) and renders Credora's styled error state.
  *
  * The caught error is NEVER rendered and NEVER described: no message, stack,
- * digest, or database detail can reach the user. It is logged to the server
- * console (and the visitor's own browser console) for diagnostics only — the
- * same rule the dashboard's snapshot-capture failure follows.
+ * digest, or database detail can reach the user. It is also never logged in
+ * the browser — no raw error object, message, stack, or digest is written to
+ * the visitor's console.
  *
  * Support contact: the value reaches this client bundle through the
  * `env` mapping in `next.config.mjs` (Next.js does not inline server env vars
@@ -36,16 +34,11 @@ function buildTimeSupportHref(): string | null {
 }
 
 export default function ErrorPage({
-  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  useEffect(() => {
-    console.error(error);
-  }, [error]);
-
   const supportHref = buildTimeSupportHref();
 
   return (
