@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { expectNoAxeViolations } from '@/testing/axe';
 import RegisterPage from '@/app/(auth)/register/page';
 import LoginPage from '@/app/(auth)/login/page';
 import { ForgotPasswordPanel } from '@/components/auth/ForgotPasswordPanel';
@@ -303,5 +304,22 @@ describe('reset-password panel', () => {
     expect(alert).not.toHaveTextContent(/ECONNREFUSED|10\.0\.0\.1|5432/i);
     // The pending state was restored: the submit button is enabled again.
     expect(screen.getByRole('button', { name: /update password/i })).toBeEnabled();
+  });
+});
+
+describe('auth forms accessibility (jest-axe)', () => {
+  it('register page has zero axe violations', async () => {
+    const { container } = render(<RegisterPage />);
+    await expectNoAxeViolations(container);
+  });
+
+  it('login page has zero axe violations', async () => {
+    const { container } = render(<LoginPage />);
+    await expectNoAxeViolations(container);
+  });
+
+  it('forgot-password panel has zero axe violations', async () => {
+    const { container } = render(<ForgotPasswordPanel />);
+    await expectNoAxeViolations(container);
   });
 });

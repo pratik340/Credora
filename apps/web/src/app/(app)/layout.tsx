@@ -1,7 +1,6 @@
-import Link from 'next/link';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/options';
-import SignOutButton from '@/components/app/SignOutButton';
+import AppNav from '@/components/app/AppNav';
 
 /**
  * Frame for signed-in surfaces. Renders only the session-independent chrome;
@@ -11,22 +10,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const session = await getServerSession(authOptions);
   return (
     <div>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="app-header">
-        <nav aria-label="Main" className="app-nav">
-          <Link href="/dashboard" className="app-brand">
-            Credora
-          </Link>
-          <Link href="/dashboard">Dashboard</Link>
-          <Link href="/profile">Profile</Link>
-          <Link href="/profile/accounts">Accounts & enquiries</Link>
-          <Link href="/simulator">Simulator</Link>
-          <Link href="/report-check">Report check</Link>
-          <Link href="/progress">Progress</Link>
-          <Link href="/settings">Data & privacy</Link>
-          {session ? <SignOutButton /> : <Link href="/login">Sign in</Link>}
-        </nav>
+        <AppNav signedIn={Boolean(session)} />
       </header>
-      <main className="app-main">{children}</main>
+      <main id="main-content" className="app-main">
+        {children}
+      </main>
     </div>
   );
 }
