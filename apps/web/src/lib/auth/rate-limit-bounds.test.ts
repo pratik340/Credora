@@ -215,3 +215,226 @@ describe('rate-limiter incremental pruning', () => {
     expect(limiter.expiryHeapSize).toBe(1);
   });
 });
+
+/**
+ * Sift-ordering regression: ExpiryHeap is private, so heap order is verified
+ * through the limiter's observable surface. Every hit runs pruneDue first and
+ * pruneDue pops in heap order, so per-hit tracked-key counts pin the pop
+ * order exactly. All clocks are injected — nothing here depends on real time.
+ */
+describe('expiry-heap ordering (sift-down regression)', () => {
+  /** Independent reference model: sliding window plus eager deadline expiry. */
+  class ReferenceLimiter {
+    private records = new Map<string, number[]>();
+
+    hit(key: string, now: number): { allowed: boolean; retryAfterMs: number } {
+      const windowStart = now - cfg.windowMs;
+      const recent = (this.records.get(key) ?? []).filter((ts) => ts > windowStart);
+      let allowed: boolean;
+      let retryAfterMs: number;
+      if (recent.length >= cfg.maxAttempts) {
+        allowed = false;
+        const oldest = recent[0] ?? now;
+        retryAfterMs = Math.max(0, oldest + cfg.windowMs - now);
+      } else {
+        allowed = true;
+        retryAfterMs = 0;
+        recent.push(now);
+      }
+      this.records.set(key, recent);
+      for (const [k, rec] of this.records) {
+        const newest = rec[rec.length - 1];
+        if (newest !== undefined && newest + cfg.windowMs <= now) this.records.delete(k);
+      }
+      return { allowed, retryAfterMs };
+    }
+
+    /** Keys a correctly-pruning limiter would still be tracking at `now`. */
+    liveCount(now: number): number {
+      let n = 0;
+      for (const rec of this.records.values()) {
+        const newest = rec[rec.length - 1];
+        if (newest !== undefined && newest + cfg.windowMs > now) n += 1;
+      }
+      return n;
+    }
+  }
+
+  /** Deterministic LCG: same seed, same sequence, no timing luck. */
+  function seededRand(seed: number): (n: number) => number {
+    let state = seed >>> 0;
+    return (n: number) => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state % n;
+    };
+  }
+
+  it('pops expired entries in strict deadline order across multiple heap levels', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 100);
+    // Prune trigger: three hits saturate (or re-saturate) the trigger key and
+    // the fourth is always denied — a denied hit changes no heap state and
+    // still runs pruneDue, so checkpoints observe pruning without perturbing
+    // the keys under test.
+    const triggerPrune = (): void => {
+      limiter.hit('login', 'trig@b.com');
+      limiter.hit('login', 'trig@b.com');
+      limiter.hit('login', 'trig@b.com');
+      expect(limiter.hit('login', 'trig@b.com').allowed).toBe(false);
+    };
+    // 20 keys with staggered deadlines 60000..79000, then the first 10 are
+    // re-hit at t=20000: their live deadlines all move to 80000 and their old
+    // heap entries (60000..69000) become stale but are not yet popped. The
+    // heap is ~5 levels deep and every prune below sifts across them.
+    for (let i = 0; i < 20; i += 1) {
+      expect(limiter.hit('login', `k-${i}@b.com`).allowed).toBe(true);
+      clock.advance(1000);
+    }
+    for (let i = 0; i < 10; i += 1) expect(limiter.hit('login', `k-${i}@b.com`).allowed).toBe(true);
+
+    clock.advance(49_500); // t=69500: only the ten stale deadlines have passed
+    triggerPrune(); // first call admits trig: 20 k-keys + trig
+    expect(limiter.trackedKeyCount).toBe(21); // stale pops skip; nothing deleted
+    for (let i = 10; i < 20; i += 1) {
+      clock.advance(1000); // t=70500..79500: exactly k-i's deadline passes
+      triggerPrune();
+      expect(limiter.trackedKeyCount).toBe(21 - (i - 10) - 1);
+    }
+    // t=80500: the ten equal 80000 deadlines pass together.
+    clock.advance(1000);
+    triggerPrune();
+    expect(limiter.trackedKeyCount).toBe(1); // only trig
+    expect(limiter.hit('login', 'fresh@b.com').allowed).toBe(true);
+    expect(limiter.trackedKeyCount).toBe(2);
+  });
+
+  it('prunes a high-cardinality population in deadline order and drains fully', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 1000);
+    const n = 500;
+    for (let i = 0; i < n; i += 1) {
+      expect(limiter.hit('login', `k-${i}@b.com`).allowed).toBe(true);
+      clock.advance(100);
+    }
+    // Deadlines run 60000..109900 in 100ms steps; the heap is ~9 levels deep.
+    // Each fresh probe lands inside k-i's own 100ms deadline slot (t_i =
+    // 60050 + 100i), so exactly one k-key expires per probe hit and the
+    // tracked count must fall by exactly one key per step.
+    clock.advance(10_050); // t=60050
+    for (let i = 0; i < n; i += 1) {
+      expect(limiter.hit('login', `probe-${i}@b.com`).allowed).toBe(true);
+      expect(limiter.trackedKeyCount).toBe(n - (i + 1) + (i + 1));
+      clock.advance(100);
+    }
+    expect(limiter.trackedKeyCount).toBe(n); // all k-keys gone, 500 probes live
+    clock.advance(60_001); // past every probe deadline
+    expect(limiter.hit('login', 'last@b.com').allowed).toBe(true);
+    expect(limiter.trackedKeyCount).toBe(1);
+  });
+
+  it('keeps deadline order after compactExpiries rebuilds the heap (sift-up path)', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 10);
+    // Saturate the prune trigger up front; it is re-saturated after its
+    // record slides out and only triggers pruneDue at the checkpoints.
+    for (let i = 0; i < 3; i += 1) limiter.hit('login', 'trig@b.com');
+    // Two passes over 10 keys with staggered insertion: every key carries a
+    // live plus a stale entry (20 heap entries), and k-0's third attempt at
+    // t=2000 pushes the 21st — past 2x the cap, so compactExpiries rebuilds.
+    // The rebuild pushes in Map insertion order, which is NOT deadline order
+    // (k-0 holds the largest deadline), so the sift-up path does real work.
+    for (let k = 0; k < 10; k += 1) {
+      expect(limiter.hit('login', `k-${k}@b.com`).allowed).toBe(true);
+      clock.advance(100);
+    }
+    for (let k = 0; k < 10; k += 1) {
+      expect(limiter.hit('login', `k-${k}@b.com`).allowed).toBe(true);
+      clock.advance(100);
+    }
+    expect(limiter.hit('login', 'k-0@b.com').allowed).toBe(true);
+    expect(limiter.trackedKeyCount).toBe(10);
+    expect(limiter.expiryHeapSize).toBeLessThanOrEqual(20); // rebuilt to store size
+
+    clock.advance(59_101); // t=61101: k-1's live deadline (61100) has passed
+    limiter.hit('login', 'trig@b.com'); // re-admitted, then re-saturated
+    limiter.hit('login', 'trig@b.com');
+    limiter.hit('login', 'trig@b.com');
+    for (let i = 1; i <= 9; i += 1) {
+      expect(limiter.hit('login', 'trig@b.com').allowed).toBe(false);
+      expect(limiter.trackedKeyCount).toBe(1 + (10 - i)); // trig + remaining k-keys
+      clock.advance(100);
+    }
+    // t=62001: k-0's rebuilt deadline (62000) passes last, in order.
+    expect(limiter.hit('login', 'trig@b.com').allowed).toBe(false);
+    expect(limiter.trackedKeyCount).toBe(1);
+  });
+
+  it('skips superseded entries without deleting the still-live record', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 100);
+    expect(limiter.hit('login', 'a@b.com').allowed).toBe(true); // due 60000
+    clock.advance(30_000);
+    expect(limiter.hit('login', 'a@b.com').allowed).toBe(true); // due 90000, old entry stale
+    for (let i = 0; i < 3; i += 1) limiter.hit('login', 'trig@b.com'); // saturated trigger
+    clock.advance(30_001); // t=60001: a's ORIGINAL deadline has passed
+    expect(limiter.hit('login', 'trig@b.com').allowed).toBe(false); // trigger prune
+    // The stale entry must be skipped: 'a' stays live until its new deadline.
+    expect(limiter.trackedKeyCount).toBe(2);
+    clock.advance(30_000); // t=90001: 'a' and trig are both due now
+    // trig is re-allowed here (its own attempts slid out); the hit still
+    // prunes 'a' before the decision.
+    expect(limiter.hit('login', 'trig@b.com').allowed).toBe(true);
+    expect(limiter.trackedKeyCount).toBe(1); // only trig remains
+  });
+
+  it('matches an independent reference model under deterministic churn (no eviction)', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 200); // cap above the key population
+    const ref = new ReferenceLimiter();
+    const rand = seededRand(0x5eed);
+    for (let step = 0; step < 4000; step += 1) {
+      const key = `client-${rand(100)}@b.com`;
+      const now = clock.now();
+      const got = limiter.hit('login', key);
+      const want = ref.hit(key, now);
+      expect(got.allowed).toBe(want.allowed);
+      expect(got.retryAfterMs).toBe(want.retryAfterMs);
+      // Compare retention at the clock the limiter was actually hit at: it
+      // prunes on hits, so records expiring between hits legitimately lag.
+      if (step % 25 === 0) {
+        expect(limiter.trackedKeyCount).toBe(ref.liveCount(now));
+        expect(limiter.expiryHeapSize).toBeLessThanOrEqual(400); // 2x the cap
+      }
+      if (step % 3 === 0) clock.advance(rand(5000));
+    }
+  });
+
+  it('keeps capacity pressure from evicting active keys when pruning works', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 30);
+    const ref = new ReferenceLimiter();
+    const active = Array.from({ length: 10 }, (_, i) => `active-${i}@b.com`);
+    for (let round = 0; round < 400; round += 1) {
+      // One-shot keys spaced 20s apart: each expires 60s after its one hit.
+      const oneShot = `one-shot-${round}@b.com`;
+      const now = clock.now();
+      const got = limiter.hit('login', oneShot);
+      const want = ref.hit(oneShot, now);
+      expect(got.allowed).toBe(want.allowed);
+      expect(got.retryAfterMs).toBe(want.retryAfterMs);
+      for (const key of active) {
+        const g = limiter.hit('login', key);
+        const w = ref.hit(key, clock.now());
+        expect(g.allowed).toBe(w.allowed);
+        expect(g.retryAfterMs).toBe(w.retryAfterMs);
+      }
+      // Live keys stay well under the cap, so the limiter must track exactly
+      // the reference set (checked at the hit clock, before advancing). A
+      // broken heap that retains stale keys would push the store over the
+      // cap and silently evict active keys.
+      expect(ref.liveCount(clock.now())).toBeLessThanOrEqual(13);
+      expect(limiter.trackedKeyCount).toBe(ref.liveCount(clock.now()));
+      clock.advance(20_000);
+    }
+  });
+});

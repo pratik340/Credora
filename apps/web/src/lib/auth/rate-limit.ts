@@ -114,8 +114,11 @@ class ExpiryHeap {
         const a = this.items[smallest];
         const b = this.items[i];
         if (a === undefined || b === undefined) break;
-        this.items[smallest] = a;
-        this.items[i] = b;
+        // Genuine exchange: the child (a) moves up into the parent slot, the
+        // parent (b) moves down into the child slot. Writing a/b back to their
+        // own slots here would be a no-op and silently break heap order.
+        this.items[smallest] = b;
+        this.items[i] = a;
         i = smallest;
       }
     }
