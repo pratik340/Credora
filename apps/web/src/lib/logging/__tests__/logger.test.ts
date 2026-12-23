@@ -69,6 +69,16 @@ describe('redact()', () => {
     expect(out).toEqual({ payments: 3, label: 'verify', ok: true });
   });
 
+  it('drops email and credential-shaped keys', () => {
+    const out = redact({ userEmail: 'pavan@credora.example', apiKey: 'sk-123', OTP: '123456' });
+    expect(out).toEqual({});
+  });
+
+  it('redacts emails and key=value pairs inside innocuously-keyed string values', () => {
+    const out = redact({ note: 'reach pavan@credora.example, password=hunter2' });
+    expect(out.note).toBe('reach [redacted], password=[redacted]');
+  });
+
   it('does not mutate its input', () => {
     const input = { link: 'https://credora.test/x?token=SECRET' };
     redact(input);
@@ -81,12 +91,65 @@ describe('toSafeError()', () => {
     const error = new Error('boom');
     error.stack = 'STACK-MUST-NOT-APPEAR';
     Object.assign(error, { query: 'SELECT * FROM users' });
-    (error as { digest?: string }).digest = 'E123';
+    (error as { digest?: string }).digest = 'E123456';
 
     const safe = toSafeError(error);
-    expect(safe).toEqual({ name: 'Error', message: 'boom', digest: 'E123' });
+    expect(safe).toEqual({ name: 'Error', message: 'boom', digest: 'E123456' });
     expect(JSON.stringify(safe)).not.toContain('STACK-MUST-NOT-APPEAR');
     expect(JSON.stringify(safe)).not.toContain('SELECT');
+  });
+
+  it('drops a digest that is not an opaque token — a URL or a sentence', () => {
+    const urlDigest = new Error('boom');
+    (urlDigest as { digest?: string }).digest = 'https://credora.test/x?token=SECRET';
+    expect(toSafeError(urlDigest)).toEqual({ name: 'Error', message: 'boom' });
+
+    const textDigest = new Error('boom');
+    (textDigest as { digest?: string }).digest = 'secret digest with spaces';
+    expect(toSafeError(textDigest)).toEqual({ name: 'Error', message: 'boom' });
+  });
+
+  it('reduces a Prisma-style multi-line message to its first line — no query frame, no emails, no tokens', () => {
+    const error = new Error(
+      [
+        'Invalid `prisma.user.findUnique()` invocation',
+        '',
+        '  → 19   where: { email: "pavan@credora.example", resetToken: "SECRET-TOKEN" }',
+      ].join('\n'),
+    );
+    error.stack = 'STACK-MUST-NOT-APPEAR';
+
+    const safe = toSafeError(error);
+    expect(safe.message).toBe('Invalid `prisma.user.findUnique()` invocation');
+    expect(safe.message).not.toContain('\n');
+    expect(JSON.stringify(safe)).not.toContain('pavan@credora.example');
+    expect(JSON.stringify(safe)).not.toContain('SECRET-TOKEN');
+    expect(JSON.stringify(safe)).not.toContain('STACK-MUST-NOT-APPEAR');
+  });
+
+  it('redacts sensitive key=value pairs, sessions, and emails inside single-line messages', () => {
+    const safe = toSafeError(
+      new Error(
+        'auth failed: password=hunter2 token=SECRET session=sess_9 for pavan@credora.example',
+      ),
+    );
+    expect(safe.message).toContain('auth failed');
+    expect(safe.message).not.toContain('hunter2');
+    expect(safe.message).not.toContain('SECRET');
+    expect(safe.message).not.toContain('sess_9');
+    expect(safe.message).not.toContain('pavan@credora.example');
+  });
+
+  it('scrubs the query string of URLs embedded mid-message', () => {
+    const safe = toSafeError(
+      new Error('link expired: https://credora.test/reset?token=SECRET-TOKEN&id=7'),
+    );
+    expect(safe.message).toBe('link expired: https://credora.test/reset');
+  });
+
+  it('caps message length to bound any residual leak surface', () => {
+    const safe = toSafeError(new Error('x'.repeat(2000)));
+    expect(safe.message.length).toBeLessThanOrEqual(512);
   });
 
   it('omits digest when absent — the line stays valid JSON', () => {
@@ -98,6 +161,13 @@ describe('toSafeError()', () => {
   it('shapes a thrown non-Error into a valid line', () => {
     expect(toSafeError('just a string')).toEqual({ name: 'NonError', message: 'just a string' });
     expect(toSafeError(undefined)).toEqual({ name: 'NonError', message: 'undefined' });
+  });
+
+  it('redacts a thrown string carrying secrets', () => {
+    expect(toSafeError('connect failed: password=hunter2')).toEqual({
+      name: 'NonError',
+      message: 'connect failed: password=[redacted]',
+    });
   });
 });
 
@@ -134,6 +204,23 @@ describe('logger output', () => {
     expect(line.event).toBe('test_error');
     expect(line.error).toEqual({ name: 'Error', message: 'snapshot failed' });
     expect(JSON.stringify(line)).not.toContain('STACK-MUST-NOT-APPEAR');
+  });
+
+  it('logError never emits raw messages, stacks, digest URLs, or PII in the JSON line', () => {
+    const error = new Error('delete failed: password=hunter2 mail pavan@credora.example');
+    error.stack = 'STACK-MUST-NOT-APPEAR';
+    (error as { digest?: string }).digest = 'https://credora.test/x?token=SECRET';
+
+    const lines = parsedLines(() => logError('test_error', error));
+    const text = JSON.stringify(lines);
+    expect(text).not.toContain('hunter2');
+    expect(text).not.toContain('pavan@credora.example');
+    expect(text).not.toContain('SECRET');
+    expect(text).not.toContain('STACK-MUST-NOT-APPEAR');
+    // The error stays observable: name and the sanitized summary survive.
+    const line = lines[0] as { error?: { name?: string; message?: string } };
+    expect(line.error?.name).toBe('Error');
+    expect(line.error?.message).toContain('delete failed');
   });
 
   it('filters below the configured level', () => {

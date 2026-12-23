@@ -5,11 +5,19 @@
  * Redaction is denylist-driven and defensive: field keys matching a sensitive
  * name (case-insensitive substring) are dropped, and any string value that
  * looks like a URL has its query string scrubbed, so a token-bearing link can
- * never pass through verbatim even when the key is innocuous.
+ * never pass through verbatim even when the key is innocuous. Plain string
+ * values get the same in-value scrubbing (sensitive key=value pairs, bare
+ * email addresses), because error messages and free-text fields are the leak
+ * path review flagged: Prisma errors, for instance, embed full query context —
+ * including user data — in `error.message`.
  *
  * Hard contract: logError() emits only { name, message, digest? } from an
- * error — never a stack, never a raw object — because Prisma and other
- * library errors can embed query context in their messages and properties.
+ * error — never a stack, never a raw object. The message is reduced to its
+ * first line (library errors like Prisma attach the offending query as a
+ * multi-line code frame below it), then scrubbed through the same redaction
+ * as field values, then length-capped. The digest is emitted only when it is
+ * an opaque token (Next.js digests are hashes); anything else — a URL, a
+ * sentence, an embedded secret — is dropped.
  */
 
 /** Fields safe to emit alongside an event. Sensitive keys never survive. */
@@ -36,6 +44,13 @@ const SENSITIVE_KEY_FRAGMENTS = [
   'aadhaar',
   'accountnumber',
   'cardnumber',
+  'email',
+  'secret',
+  'authorization',
+  'apikey',
+  'api_key',
+  'otp',
+  'cvv',
 ] as const;
 
 function isSensitiveKey(key: string): boolean {
@@ -60,9 +75,53 @@ function scrubUrlQuery(value: string): string {
   return value.slice(0, queryStart);
 }
 
+/** Any URL-shaped substring: query strings carry tokens even mid-sentence. */
+const URL_SUBSTRING = /https?:\/\/\S+/gi;
+
+/**
+ * Sensitive key=value (or key: value) pairs embedded in free text —
+ * `password=hunter2`, `token: abc`, `apiKey "sk-..."` — with the value
+ * redacted and the key kept for classification.
+ */
+const SENSITIVE_KV_PATTERN = new RegExp(
+  `(${SENSITIVE_KEY_FRAGMENTS.join('|')})\\s*[=:]\\s*("[^"]*"|'[^']*'|\\S+)`,
+  'gi',
+);
+
+/** Email addresses are personal data; error text carries them routinely. */
+const EMAIL_PATTERN = /(?:[A-Za-z0-9._%+-]+)@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g;
+
+/** Messages longer than this are truncated — bounds any residual leak surface. */
+const MAX_MESSAGE_LENGTH = 512;
+
+/**
+ * Scrub sensitive content out of free text: URL query strings, embedded
+ * sensitive key=value pairs, and email addresses. The key or URL path stays —
+ * classification survives, values do not.
+ */
+function redactText(text: string): string {
+  return text
+    .replace(URL_SUBSTRING, (match) => scrubUrlQuery(match))
+    .replace(SENSITIVE_KV_PATTERN, '$1=[redacted]')
+    .replace(EMAIL_PATTERN, '[redacted]');
+}
+
+/**
+ * Reduce an error message to its safe log surface: first line only (library
+ * errors attach query context as a multi-line code frame below the summary),
+ * redacted, and length-capped.
+ */
+
+
+function sanitizeMessage(raw: string): string {
+  const firstLine = (raw.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim();
+  const redacted = redactText(firstLine);
+  return redacted.length > MAX_MESSAGE_LENGTH ? redacted.slice(0, MAX_MESSAGE_LENGTH) : redacted;
+}
+
 /**
  * Deeply redact an arbitrary fields object: sensitive keys are dropped,
- * URL-shaped strings lose their query string. Returns a new object —
+ * string values get in-value scrubbing. Returns a new object —
  * the input is never mutated.
  */
 export function redact(fields: LogFields): LogFields {
@@ -75,7 +134,7 @@ export function redact(fields: LogFields): LogFields {
 }
 
 function redactValue(value: unknown): unknown {
-  if (typeof value === 'string') return scrubUrlQuery(value);
+  if (typeof value === 'string') return redactText(scrubUrlQuery(value));
   if (Array.isArray(value)) return value.map(redactValue);
   if (value instanceof Date) return value.toISOString();
   if (value !== null && typeof value === 'object') {
@@ -86,7 +145,7 @@ function redactValue(value: unknown): unknown {
 
 /**
  * The only shape logError() may emit from a caught error. Errors without a
- * digest simply omit the field — the line stays valid JSON either way.
+ * usable digest simply omit the field — the line stays valid JSON either way.
  */
 export interface SafeErrorShape {
   name: string;
@@ -95,20 +154,29 @@ export interface SafeErrorShape {
 }
 
 /**
+ * A digest is safe to emit only when it is an opaque short token — Next.js
+ * digests are hashes. A URL, sentence, or secret-shaped string is dropped.
+ */
+const SAFE_DIGEST_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+
+/**
  * Shape an unknown caught value into the safe error surface. Never returns
  * the raw object, stack, or any property beyond name/message/digest.
  */
 export function toSafeError(error: unknown): SafeErrorShape {
   if (error instanceof Error) {
     const digest = (error as { digest?: unknown }).digest;
+    const safeDigest =
+      typeof digest === 'string' && SAFE_DIGEST_PATTERN.test(digest) ? digest : undefined;
     return {
       name: error.name,
-      message: error.message,
-      ...(typeof digest === 'string' && digest.length > 0 ? { digest } : {}),
+      message: sanitizeMessage(error.message),
+      ...(safeDigest !== undefined ? { digest: safeDigest } : {}),
     };
   }
-  // A thrown non-Error (string, object, undefined) still gets a valid line.
-  return { name: 'NonError', message: String(error) };
+  // A thrown non-Error (string, object, undefined) still gets a valid line,
+  // scrubbed through the same redaction — a thrown string can carry secrets.
+  return { name: 'NonError', message: sanitizeMessage(String(error)) };
 }
 
 function currentLevel(): Level {
@@ -138,7 +206,9 @@ export function logEvent(event: string, fields?: LogFields): void {
 
 /**
  * Structured error line from a caught error. Emits ONLY
- * { name, message, digest? } — never a stack or raw error object.
+ * { name, message, digest? } — never a stack or raw error object. The
+ * message is sanitized (first line, redacted, capped) and the digest is
+ * emitted only when it is an opaque token.
  */
 export function logError(event: string, error: unknown): void {
   emit('error', event, { error: toSafeError(error) });
