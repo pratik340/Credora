@@ -22,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <Link href="/simulator">Simulator</Link>
           <Link href="/report-check">Report check</Link>
           <Link href="/progress">Progress</Link>
+          <Link href="/settings">Data & privacy</Link>
           {session ? <SignOutButton /> : <Link href="/login">Sign in</Link>}
         </nav>
       </header>
