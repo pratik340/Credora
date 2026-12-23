@@ -123,3 +123,95 @@ describe('rate-limiter bounded memory', () => {
     expect(limiter.hit('login', 'victim@b.com').allowed).toBe(true);
   });
 });
+
+describe('rate-limiter incremental pruning', () => {
+  it('pays zero prune work per hit while nothing has expired (operation count)', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 100);
+    for (let i = 0; i < 100; i += 1) limiter.hit('login', `warm-${i}@b.com`);
+    expect(limiter.pruneOperations).toBe(0);
+
+    // Sustained traffic over the same live keys: no expiry, no prune pops.
+    for (let i = 0; i < 1000; i += 1) limiter.hit('login', `warm-${i % 100}@b.com`);
+    expect(limiter.pruneOperations).toBe(0);
+    expect(limiter.trackedKeyCount).toBe(100);
+  });
+
+  it('prunes exactly the expired records in a single hit after the window slides', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 100);
+    for (let i = 0; i < 25; i += 1) limiter.hit('login', `k-${i}@b.com`);
+    expect(limiter.trackedKeyCount).toBe(25);
+
+    clock.advance(60_001);
+    limiter.hit('login', 'fresh@b.com');
+    expect(limiter.trackedKeyCount).toBe(1);
+    expect(limiter.pruneOperations).toBe(25); // one pop per expired record, nothing more
+
+    // With nothing left due, further hits do no prune work at all.
+    limiter.hit('login', 'fresh@b.com');
+    expect(limiter.pruneOperations).toBe(25);
+  });
+
+  it('matches the unbounded limiter under sustained traffic across window slides', () => {
+    const clock = makeClock(0);
+    // Cap sits above the distinct-key population: no eviction may fire, so
+    // every decision must match the unbounded limiter exactly, expiries included.
+    const { limiter: bounded } = makeLimiter(clock, 100);
+    const { limiter: unbounded } = makeLimiter(clock);
+    let allowed = 0;
+    let denied = 0;
+
+    for (let i = 0; i < 3000; i += 1) {
+      const key = `client-${i % 40}@b.com`;
+      const b = bounded.hit('login', key);
+      const u = unbounded.hit('login', key);
+      expect(b).toEqual(u);
+      if (b.allowed) allowed += 1;
+      else denied += 1;
+      if (i % 50 === 0) clock.advance(1500); // slides windows so records expire mid-stream
+    }
+    expect(allowed).toBeGreaterThan(0);
+    expect(denied).toBeGreaterThan(0);
+    expect(bounded.trackedKeyCount).toBe(unbounded.trackedKeyCount);
+  });
+
+  it('bounds the expiry heap under re-hit churn at capacity', () => {
+    const { limiter } = makeLimiter(makeClock(0), 10);
+    for (let i = 0; i < 2000; i += 1) {
+      limiter.hit('login', `churn-${i % 10}@b.com`);
+      expect(limiter.expiryHeapSize).toBeLessThanOrEqual(20); // 2x the tracked-key cap
+    }
+    expect(limiter.trackedKeyCount).toBe(10);
+  });
+
+  it('drops expired records on schedule and never resurrects evicted ones', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 2);
+    limiter.hit('login', 'a@b.com');
+    limiter.hit('login', 'b@b.com');
+    limiter.hit('login', 'c@b.com'); // evicts 'a'
+    expect(limiter.trackedKeyCount).toBe(2);
+
+    clock.advance(60_001);
+    // One hit prunes both due records; 'a' is gone from the store, so its
+    // stale heap entry is skipped rather than deleting live state.
+    expect(limiter.hit('login', 'd@b.com').allowed).toBe(true);
+    expect(limiter.trackedKeyCount).toBe(1);
+    expect(limiter.expiryHeapSize).toBe(1);
+  });
+
+  it('does not extend a denied key: the record still expires on schedule', () => {
+    const clock = makeClock(0);
+    const { limiter } = makeLimiter(clock, 10);
+    for (let i = 0; i < 3; i += 1) expect(limiter.hit('login', 'a@b.com').allowed).toBe(true);
+    expect(limiter.hit('login', 'a@b.com').allowed).toBe(false);
+    expect(limiter.expiryHeapSize).toBe(1); // the denial pushed no heap entry
+
+    clock.advance(60_001);
+    // The window slid past every attempt: the client gets a fresh budget,
+    // exactly as the unbounded limiter would decide.
+    expect(limiter.hit('login', 'a@b.com').allowed).toBe(true);
+    expect(limiter.expiryHeapSize).toBe(1);
+  });
+});
