@@ -330,7 +330,17 @@ export async function forkProfileTreeTx(
 }
 
 export class PrismaProfileStore implements ProfileStore {
-  constructor(private readonly prisma: PrismaClient) {}
+  /**
+   * Test-only failure seam (PostgreSQL integration tests): when set to
+   * 'beforeCreate', the next createProfile throws INSIDE the transaction —
+   * after the demote, before the create — proving the rollback on a real
+   * database. Production code never passes this; the default null keeps the
+   * transaction intact.
+   */
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly testFailInTx: 'beforeCreate' | null = null,
+  ) {}
 
   async findCurrentProfile(userId: string): Promise<ProfileRow | null> {
     const profile = await this.prisma.creditProfile.findFirst({
@@ -359,11 +369,18 @@ export class PrismaProfileStore implements ProfileStore {
 
   async createProfile(userId: string, basics: ProfileBasics): Promise<string> {
     // A new profile becomes the live one; earlier profiles stay as history.
-    await this.prisma.creditProfile.updateMany({ where: { userId, isCurrent: true }, data: { isCurrent: false } });
-    const created = await this.prisma.creditProfile.create({
-      data: { userId, source: 'USER_ENTERED', isCurrent: true, ...basicsToPrisma(basics) },
+    // ONE transaction: if the create fails, the demote rolls back with it —
+    // the user is never left without a current profile.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.creditProfile.updateMany({ where: { userId, isCurrent: true }, data: { isCurrent: false } });
+      if (this.testFailInTx === 'beforeCreate') {
+        throw new Error('injected mid-transaction failure (test seam)');
+      }
+      const created = await tx.creditProfile.create({
+        data: { userId, source: 'USER_ENTERED', isCurrent: true, ...basicsToPrisma(basics) },
+      });
+      return created.id;
     });
-    return created.id;
   }
 
   async updateProfileBasics(profileId: string, basics: ProfileBasics): Promise<void> {
