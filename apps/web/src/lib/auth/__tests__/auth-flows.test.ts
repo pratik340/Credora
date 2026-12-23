@@ -114,7 +114,10 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
       error: { code: 'INVALID_CREDENTIALS' },
     });
     expect((await authorizeUser({ email: EMAIL, password: NEW }, ctx, '2.2.2.2')).ok).toBe(true);
-    expect(db.tokens.length).toBeGreaterThan(0);
+    // The consumed EMAIL_VERIFY row was purged at verification (P5-H); the
+    // consumed PASSWORD_RESET row persists until the next issuance sweep —
+    // reset redemption keys attempts by the token owner's account.
+    expect(db.tokens.map((t) => t.purpose)).toEqual(['PASSWORD_RESET']);
   });
 
   it('rejects the second use of the same verification token (single-use, atomic)', async () => {
@@ -298,6 +301,7 @@ describe('failed-delivery recovery (unverified re-registration)', () => {
       tokenHash: hashToken(oldRaw),
       purpose: 'EMAIL_VERIFY',
       expiresAt: new Date(ctx.now.getTime() + EMAIL_VERIFY_TTL_MS),
+      now: ctx.now,
     });
 
     const retry = await registerUser({ email: EMAIL, password: PASSWORD, ip: '5.6.7.8', acceptedTerms: true }, ctx);

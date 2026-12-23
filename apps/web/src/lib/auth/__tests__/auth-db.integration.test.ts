@@ -19,6 +19,12 @@ import { generateRawToken, hashToken } from '../tokens';
  * - concurrent rotations of one user's verification tokens serialize on the
  *   user-row lock: exactly one unconsumed EMAIL_VERIFY token survives
  * - rotation for a missing user persists nothing and does not throw
+ * - lazy purge (P5-H): issuance and EMAIL_VERIFY consumption reclaim the
+ *   user's consumed/expired rows in the same transaction — live rows and
+ *   other users' rows survive, a forced failure rolls the purge back, and a
+ *   token expiring exactly now is neither consumable nor purged. Reset
+ *   consumption deliberately does NOT purge: replayed redemptions are keyed
+ *   by the consumed token's owner for the per-account rate limit.
  */
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -181,10 +187,10 @@ database('PostgreSQL integration — atomic auth transactions', () => {
       now,
     });
 
-    // Both old links died with the rotation...
+    // Both old links died with the rotation — consumed AND reclaimed by the
+    // lazy purge in the same transaction (P5-H), so their rows are gone.
     for (const old of [first, second]) {
-      const row = await prisma.authToken.findUnique({ where: { tokenHash: old.tokenHash } });
-      expect(row?.consumedAt).not.toBeNull();
+      expect(await prisma.authToken.findUnique({ where: { tokenHash: old.tokenHash } })).toBeNull();
       expect(
         await db.verifyEmailAtomically({ tokenHash: old.tokenHash, now }),
       ).toBeNull();
@@ -224,18 +230,14 @@ database('PostgreSQL integration — atomic auth transactions', () => {
     const rows = await prisma.authToken.findMany({
       where: { userId: user.id, purpose: 'EMAIL_VERIFY' },
     });
-    const survivor = rows.find((r) => r.consumedAt === null);
-    expect(survivor).toBeDefined();
+    // The loser's token was consumed and purged with it; the pre-rotation
+    // token's consumed row was reclaimed too. Exactly ONE row survives — the
+    // winner's — and it is one of the two just-issued tokens, never prior.
+    expect(rows).toHaveLength(1);
+    const survivor = rows[0];
     if (!survivor) throw new Error('unreachable: asserted above');
-    // Exactly one live link, and it is one of the two just-issued tokens —
-    // never a pre-rotation one.
     expect([hashToken(rawA), hashToken(rawB)]).toContain(survivor.tokenHash);
-    // Every other row — the prior token AND the losing rotation's token —
-    // is consumed.
-    for (const row of rows) {
-      if (row.tokenHash !== survivor.tokenHash) expect(row.consumedAt).not.toBeNull();
-    }
-    expect(rows.find((r) => r.tokenHash === prior.tokenHash)?.consumedAt).not.toBeNull();
+    expect(await prisma.authToken.findUnique({ where: { tokenHash: prior.tokenHash } })).toBeNull();
   });
 
   it('rotateVerificationToken for a MISSING user persists nothing and does not throw', async () => {
@@ -251,5 +253,117 @@ database('PostgreSQL integration — atomic auth transactions', () => {
     ).resolves.toBeUndefined();
     const rows = await prisma.authToken.findMany({ where: { tokenHash: hashToken(ghostRaw) } });
     expect(rows).toHaveLength(0); // enumeration-safe: no leak, no row
+  });
+
+  describe('lazy purge (P5-H) — stale rows reclaimed in-transaction', () => {
+    it('issuing a new token purges the user\'s consumed and expired tokens but never their live ones', async () => {
+      const user = await createUser('purge-issue@credora-test.example');
+      const live = await createToken(user.id, 'PASSWORD_RESET');
+      // Stale rows: one consumed, one already expired.
+      await prisma.authToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(generateRawToken()),
+          purpose: 'PASSWORD_RESET',
+          expiresAt: expires,
+          consumedAt: now,
+        },
+      });
+      await prisma.authToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(generateRawToken()),
+          purpose: 'PASSWORD_RESET',
+          expiresAt: new Date(now.getTime() - 1),
+        },
+      });
+      const db = new PrismaAuthDb(prisma);
+
+      const freshRaw = generateRawToken();
+      await db.createToken({
+        userId: user.id,
+        tokenHash: hashToken(freshRaw),
+        purpose: 'PASSWORD_RESET',
+        expiresAt: expires,
+        now,
+      });
+
+      const remaining = await prisma.authToken.findMany({
+        where: { userId: user.id, purpose: 'PASSWORD_RESET' },
+      });
+      expect(remaining.map((r) => r.tokenHash).sort()).toEqual(
+        [live.tokenHash, hashToken(freshRaw)].sort(),
+      );
+      expect(remaining.find((r) => r.tokenHash === live.tokenHash)?.consumedAt).toBeNull();
+    });
+
+    it('the purge never touches other users\' tokens', async () => {
+      const user = await createUser('purge-isolation@credora-test.example');
+      const other = await createUser('purge-other@credora-test.example');
+      const otherLive = await createToken(other.id, 'PASSWORD_RESET');
+      await prisma.authToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(generateRawToken()),
+          purpose: 'PASSWORD_RESET',
+          expiresAt: expires,
+          consumedAt: now,
+        },
+      });
+      const db = new PrismaAuthDb(prisma);
+
+      await db.createToken({
+        userId: user.id,
+        tokenHash: hashToken(generateRawToken()),
+        purpose: 'PASSWORD_RESET',
+        expiresAt: expires,
+        now,
+      });
+
+      const otherRows = await prisma.authToken.findMany({ where: { userId: other.id } });
+      expect(otherRows).toHaveLength(1);
+      expect(otherRows[0]?.tokenHash).toBe(otherLive.tokenHash);
+    });
+
+    it('a forced failure after consumption rolls the purge back with it — the token stays consumable', async () => {
+      const user = await createUser('purge-rollback@credora-test.example');
+      const { tokenHash } = await createToken(user.id, 'EMAIL_VERIFY');
+      const failing = new PrismaAuthDb(prisma, 'beforeUserUpdate'); // test seam
+
+      await expect(
+        failing.verifyEmailAtomically({ tokenHash, now }),
+      ).rejects.toThrow('injected mid-transaction failure');
+
+      // Consumption AND purge both rolled back: the row is untouched.
+      const row = await prisma.authToken.findUnique({ where: { tokenHash } });
+      expect(row?.consumedAt).toBeNull();
+      expect(await new PrismaAuthDb(prisma).verifyEmailAtomically({ tokenHash, now })).toEqual({
+        userId: user.id,
+      });
+    });
+
+    it('expiry boundary: a token expiring exactly now is neither consumable nor purged', async () => {
+      const user = await createUser('purge-boundary@credora-test.example');
+      const boundaryHash = hashToken(generateRawToken());
+      await prisma.authToken.create({
+        data: { userId: user.id, tokenHash: boundaryHash, purpose: 'EMAIL_VERIFY', expiresAt: now },
+      });
+      const db = new PrismaAuthDb(prisma);
+
+      // Existing semantics: the expiry check is strictly greater-than — not consumable.
+      expect(await db.verifyEmailAtomically({ tokenHash: boundaryHash, now })).toBeNull();
+      // The purge predicate is strictly less-than — issuance does not reclaim it either.
+      await db.createToken({
+        userId: user.id,
+        tokenHash: hashToken(generateRawToken()),
+        purpose: 'EMAIL_VERIFY',
+        expiresAt: new Date(now.getTime() + 60_000),
+        now,
+      });
+      const rows = await prisma.authToken.findMany({
+        where: { userId: user.id, purpose: 'EMAIL_VERIFY' },
+      });
+      expect(rows.map((r) => r.tokenHash)).toContain(boundaryHash);
+    });
   });
 });
