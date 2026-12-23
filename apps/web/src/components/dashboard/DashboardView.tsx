@@ -5,6 +5,7 @@ import type { ActionPlanSectionProps } from '@/lib/plan/view';
 import { ActionPlanCard } from './ActionPlanCard';
 import { DemoBanner } from './DemoBanner';
 import { TracePanel } from './TracePanel';
+import { SupportContact } from '@/components/legal/SupportContact';
 import styles from './dashboard.module.css';
 
 /**
@@ -75,7 +76,9 @@ function ErrorState() {
           Try again
         </a>
       </p>
-      <p className={styles.muted}>If this keeps happening, please contact support.</p>
+      <p className={styles.muted}>
+        If this keeps happening, please <SupportContact className={styles.supportLink} />.
+      </p>
     </section>
   );
 }

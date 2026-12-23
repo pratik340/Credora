@@ -9,6 +9,7 @@ import { toTimelineView } from '@/lib/progress/view';
 import { DemoBanner } from '@/components/dashboard/DemoBanner';
 import { PaymentForm } from '@/components/app/PaymentForm';
 import { TimelineView } from '@/components/progress/TimelineView';
+import { SupportContact } from '@/components/legal/SupportContact';
 import styles from '@/components/progress/progress.module.css';
 
 /**
@@ -90,7 +91,9 @@ export default async function ProgressPage() {
             Try again
           </a>
         </p>
-        <p className={styles.muted}>If this keeps happening, please contact support.</p>
+        <p className={styles.muted}>
+          If this keeps happening, please <SupportContact className={styles.supportLink} />.
+        </p>
       </section>
     );
   }

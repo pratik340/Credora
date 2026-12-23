@@ -42,10 +42,16 @@ function errorText(code: string): string {
 export async function registerAction(input: {
   email: string;
   password: string;
+  acceptedTerms: boolean;
 }): Promise<ActionResult> {
   try {
     const result = await registerUser(
-      { email: input.email, password: input.password, ip: await clientIp() },
+      {
+        email: input.email,
+        password: input.password,
+        acceptedTerms: input.acceptedTerms === true,
+        ip: await clientIp(),
+      },
       defaultAuthCtx(),
     );
     if (!result.ok) {
