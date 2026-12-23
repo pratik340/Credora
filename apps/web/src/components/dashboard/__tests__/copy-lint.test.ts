@@ -36,6 +36,12 @@ const SOURCES = [
   'src/components/report-check/FindingsPanel.tsx',
   'src/components/progress/TimelineView.tsx',
   'src/app/page.tsx',
+  // P5 legal + consent surfaces (PR-C)
+  'src/app/privacy/page.tsx',
+  'src/app/terms/page.tsx',
+  'src/components/legal/DraftStatusBanner.tsx',
+  'src/components/legal/SupportContact.tsx',
+  'src/app/(auth)/register/page.tsx',
 ];
 
 const FORBIDDEN: readonly { pattern: RegExp; why: string }[] = [

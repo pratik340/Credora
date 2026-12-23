@@ -21,6 +21,20 @@ export interface AuthDb {
     expiresAt: Date;
   }): Promise<void>;
 
+  /**
+   * Atomic verification-token rotation (review fix: failed-delivery
+   * recovery): consume every outstanding EMAIL_VERIFY token for the user
+   * AND create the fresh one in ONE transaction — either both apply or
+   * neither does. Old links die the moment the new mail goes out, so a
+   * stale link can never verify after a re-issued one exists.
+   */
+  rotateVerificationToken(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    now: Date;
+  }): Promise<void>;
+
   /** Owner of a token row by hash, or null. Read-only — used for rate-limit keying. */
   findTokenOwner(tokenHash: string): Promise<{ userId: string; email: string } | null>;
 
@@ -90,6 +104,42 @@ export class PrismaAuthDb implements AuthDb {
     expiresAt: Date;
   }): Promise<void> {
     await this.prisma.authToken.create({ data: input });
+  }
+
+  async rotateVerificationToken(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    now: Date;
+  }): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      // Per-user serialization (review fix): lock the user row FIRST, so two
+      // concurrent rotations for the same address cannot interleave the
+      // consume/insert pair under READ COMMITTED — each transaction either
+      // sees the other's token or blocks until it commits. Parameterized
+      // tagged-template SQL only; the userId never enters the query as text.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "User" WHERE id = ${input.userId} FOR UPDATE`;
+      if (locked.length === 0) return; // user vanished: nothing to rotate, nothing persisted
+      // One transaction: every outstanding verify link dies as the fresh one
+      // is created — both apply, or neither does.
+      await tx.authToken.updateMany({
+        where: {
+          userId: input.userId,
+          purpose: 'EMAIL_VERIFY',
+          consumedAt: null,
+        },
+        data: { consumedAt: input.now },
+      });
+      await tx.authToken.create({
+        data: {
+          userId: input.userId,
+          tokenHash: input.tokenHash,
+          purpose: 'EMAIL_VERIFY',
+          expiresAt: input.expiresAt,
+        },
+      });
+    });
   }
 
   async findTokenOwner(tokenHash: string) {

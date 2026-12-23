@@ -67,10 +67,14 @@ function enforceBoth(
 
 /** Register: create an unverified user, issue a 24h email-verify token, send mail. */
 export async function registerUser(
-  raw: { email: string; password: string; ip: string },
+  raw: { email: string; password: string; ip: string; acceptedTerms: boolean },
   ctx: AuthCtx,
 ): Promise<ServiceResult> {
-  const parsed = registerSchema.safeParse({ email: raw.email, password: raw.password });
+  const parsed = registerSchema.safeParse({
+    email: raw.email,
+    password: raw.password,
+    acceptedTerms: raw.acceptedTerms,
+  });
   if (!parsed.success) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Check the form and try again' } };
   }
@@ -80,6 +84,24 @@ export async function registerUser(
 
   const existing = await ctx.db.findUserByEmail(parsed.data.email);
   if (existing) {
+    if (existing.emailVerifiedAt === null) {
+      // Failed-delivery recovery (review fix): the first attempt may have
+      // persisted this user and then failed to send the link. Re-registering
+      // an UNVERIFIED address re-issues a fresh verification link and
+      // consumes every older one (rotateVerificationToken) — the recovery
+      // path can never be used to verify without receiving the mail. Response
+      // shape stays identical to a fresh registration (no enumeration).
+      const rawToken = generateRawToken();
+      await ctx.db.rotateVerificationToken({
+        userId: existing.id,
+        tokenHash: hashToken(rawToken),
+        expiresAt: new Date(ctx.now.getTime() + EMAIL_VERIFY_TTL_MS),
+        now: ctx.now,
+      });
+      const verificationUrl = `${ctx.origin}/verify-email?token=${encodeURIComponent(rawToken)}`;
+      await ctx.mailer.send({ kind: 'verify', to: existing.email, verificationUrl });
+      return { ok: true };
+    }
     // No account enumeration: identical success shape, notice mail instead.
     await ctx.mailer.send({ kind: 'already-registered', to: parsed.data.email });
     return { ok: true };
@@ -96,11 +118,23 @@ export async function registerUser(
     expiresAt: new Date(ctx.now.getTime() + EMAIL_VERIFY_TTL_MS),
   });
 
-  await ctx.db.recordConsent(user.id, ['TERMS', 'PRIVACY'], ctx.now);
+  await ctx.db.recordConsent(user.id, registrationConsents(), ctx.now);
 
   const verificationUrl = `${ctx.origin}/verify-email?token=${encodeURIComponent(rawToken)}`;
   await ctx.mailer.send({ kind: 'verify', to: user.email, verificationUrl });
   return { ok: true };
+}
+
+/**
+ * Record the registration consent trail. Called by registerUser ONLY after
+ * the schema has enforced `acceptedTerms: true` — the notice is presented on
+ * the registration form (with links to /privacy and /terms) and consent is
+ * recorded only when the user actively agreed (P5: no consent without notice
+ * and affirmative action). Kept as a named function so the contract has one
+ * searchable home.
+ */
+function registrationConsents(): string[] {
+  return ['TERMS', 'PRIVACY'];
 }
 
 /**

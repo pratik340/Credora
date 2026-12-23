@@ -47,12 +47,19 @@ afterEach(() => {
 const VALID_PASSWORD = 'trustno1a1';
 
 describe('register form', () => {
+  /** Fill the form and tick the consent checkbox — the affirmative act (P5). */
+  async function fillRegisterForm(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
+    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await user.click(screen.getByRole('checkbox', { name: /i agree/i }));
+  }
+
   it('blocks submission with field-level errors for invalid input', async () => {
     const user = userEvent.setup();
     render(<RegisterPage />);
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
-    expect(await screen.findAllByRole('alert')).toHaveLength(2);
+    expect(await screen.findAllByRole('alert')).toHaveLength(3); // email + password + consent
     expect(mockedRegister).not.toHaveBeenCalled();
   });
 
@@ -60,14 +67,14 @@ describe('register form', () => {
     mockedRegister.mockResolvedValue({ ok: true, message: 'Check your inbox.' });
     const user = userEvent.setup();
     render(<RegisterPage />);
-    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
-    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await fillRegisterForm(user);
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
     expect(await screen.findByRole('status')).toHaveTextContent('Check your inbox.');
     expect(mockedRegister).toHaveBeenCalledWith({
       email: 'pavan@credora.example',
       password: VALID_PASSWORD,
+      acceptedTerms: true,
     });
   });
 
@@ -75,8 +82,7 @@ describe('register form', () => {
     mockedRegister.mockResolvedValue({ ok: false, error: 'Too many attempts.' });
     const user = userEvent.setup();
     render(<RegisterPage />);
-    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
-    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await fillRegisterForm(user);
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts.');
@@ -86,8 +92,7 @@ describe('register form', () => {
     mockedRegister.mockRejectedValue(new Error('read ECONNREFUSED 10.0.0.1:5432 — secret server details'));
     const user = userEvent.setup();
     render(<RegisterPage />);
-    await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
-    await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await fillRegisterForm(user);
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
     const alert = await screen.findByRole('alert');
@@ -153,22 +158,23 @@ describe('pre-hydration credential-in-URL guard', () => {
   // in that markup, so no enabled control exists to submit — and after
   // hydration the same submit path runs through preventDefault + next-auth
   // POST (never the URL).
-  const expectNoEnabledCredentialsControl = (html: string) => {
+  const expectNoEnabledCredentialsControl = (html: string, inputCount: number) => {
     const submit = html.match(/<button[^>]*type="submit"[^>]*>/);
     expect(submit).not.toBeNull();
     expect(submit?.[0]).toContain('disabled');
 
     const inputs = html.match(/<input[^>]*>/g) ?? [];
-    expect(inputs.length).toBe(2); // email + password are the only inputs
+    expect(inputs.length).toBe(inputCount);
     for (const input of inputs) expect(input).toContain('disabled');
   };
 
   it('login: the pre-hydration markup cannot submit credentials natively', () => {
-    expectNoEnabledCredentialsControl(renderToStaticMarkup(<LoginPage />));
+    expectNoEnabledCredentialsControl(renderToStaticMarkup(<LoginPage />), 2);
   });
 
   it('register: the pre-hydration markup cannot submit credentials natively', () => {
-    expectNoEnabledCredentialsControl(renderToStaticMarkup(<RegisterPage />));
+    // email + password + the consent checkbox (P5) — every one disabled.
+    expectNoEnabledCredentialsControl(renderToStaticMarkup(<RegisterPage />), 3);
   });
 
   it('login: hydrated submission still signs in and never puts credentials in the URL', async () => {
@@ -197,12 +203,14 @@ describe('pre-hydration credential-in-URL guard', () => {
     expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled();
     await user.type(screen.getByLabelText('Email'), 'pavan@credora.example');
     await user.type(screen.getByLabelText('Password'), VALID_PASSWORD);
+    await user.click(screen.getByRole('checkbox', { name: /i agree/i }));
     await user.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() =>
       expect(mockedRegister).toHaveBeenCalledWith({
         email: 'pavan@credora.example',
         password: VALID_PASSWORD,
+        acceptedTerms: true,
       }),
     );
     expect(window.location.search).toBe('');
