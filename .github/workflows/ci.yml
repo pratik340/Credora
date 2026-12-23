@@ -126,11 +126,15 @@ jobs:
         # one database and clear ALL rows between tests.
         run: npm test -w @credora/web -- integration --no-file-parallelism
 
-  # P5-I: keyboard-only Playwright smoke. The REAL registration → verify →
-  # sign-in journey driven with Tab/Space/Enter only, ending on the skip
-  # link (first Tab stop, Enter moves focus to main content) and exactly
-  # one aria-current nav link. Runs against a DISPOSABLE local postgres —
-  # never any shared or production database.
+  # P5-I: keyboard-only Playwright smoke. A keyboard-driven journey with
+  # Tab/Space/Enter only: tab order through the login and registration forms
+  # (the registration consent toggle is asserted WITHOUT submitting), then a
+  # keyboard sign-in as a fixture-created verified user (pre-created directly
+  # in the database by e2e/fixtures/create-verified-user.ts — registration
+  # and live email verification are NOT exercised in the test), ending on
+  # the skip link (first Tab stop, Enter moves focus to main content) and
+  # exactly one aria-current nav link. Runs against a DISPOSABLE local
+  # postgres — never any shared or production database.
   e2e-keyboard-smoke:
     runs-on: ubuntu-latest
     services:
@@ -163,17 +167,23 @@ jobs:
         run: npm ci
 
       - name: Prisma generate
-        # Prisma 7 does not generate the client on install; the dev server
-        # and prisma migrate deploy (webServer command) both need it.
+        # Prisma 7 does not generate the client on install; the production
+        # build and server (next build + next start via the webServer
+        # command) and prisma migrate deploy both need it.
         run: npx prisma generate
 
       - name: Install Playwright chromium only
         run: npx playwright install --with-deps chromium
 
       - name: Keyboard-only smoke (disposable local postgres)
-        # playwright.config.ts boots `next dev` itself (development mode is
-        # required — the console mail adapter only logs verification links
-        # there) against this job's disposable postgres.
+        # playwright.config.ts migrates this job's disposable postgres,
+        # seeds the verified user via the fixture, builds the real
+        # production bundle (next build), and serves it with `next start`
+        # — never `next dev` (the app's strict CSP forbids dev-mode
+        # eval, and the smoke must exercise the app exactly as shipped).
+        # The server runs with a placeholder Resend key that is never
+        # used: sign-in requires no mail, and no registration is
+        # submitted during the test.
         run: npm run test:e2e -w @credora/web
 
       - name: Upload Playwright report
