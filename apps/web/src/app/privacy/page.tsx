@@ -96,10 +96,19 @@ export default function PrivacyPage() {
           from elsewhere.
         </li>
         <li>
-          You can ask us to delete your account and the credit data attached to it —{' '}
-          <SupportContact />. A self-service delete-my-data flow is being added separately.
+          <strong>Delete everything, yourself:</strong> under <a href="/settings">Data &amp;
+          privacy</a> in your account, you can permanently delete your account and every record
+          attached to it — profiles, accounts, payments, enquiries, plans, snapshots, report
+          checks, consent records, and sign-in tokens. To confirm it is really you, you re-enter
+          your password and tick an explicit confirmation; the deletion happens in one step and you
+          are signed out afterwards. This cannot be undone.
         </li>
-        <li>You can ask us for a copy of the data attached to your account — <SupportContact />.</li>
+        <li>
+          <strong>Download a copy, yourself:</strong> the same <a href="/settings">Data &amp;
+          privacy</a> page gives you a structured JSON file of everything Credora holds about you —
+          your profiles, accounts, payments, enquiries, action plans, snapshots, report checks, and
+          consent records. Amounts appear as exact paise values; your password is never included.
+        </li>
         <li>
           You can ask us to correct data you believe is wrong, or ask questions about this notice —{' '}
           <SupportContact />.
@@ -110,19 +119,30 @@ export default function PrivacyPage() {
       <ul>
         <li>
           Your profile data, accounts, payments, enquiries, plans, and report-check findings stay
-          until you ask us to delete them or until we retire the service.
+          until you delete your account under <a href="/settings">Data &amp; privacy</a> or until
+          we retire the service.
         </li>
         <li>
-          Email verification and password-reset links stop working after a short period (24 hours
-          for verification, 1 hour for password reset), and used or expired tokens are removed.
+          Email verification links stop working after 24 hours and password-reset links after 1
+          hour — after that they are rejected. The (hashed, unreadable) database rows behind them
+          are not removed immediately; a periodic cleanup of those rows is planned separately.
         </li>
-        <li>Consent records are kept as the record of your acceptance.</li>
+        <li>
+          Consent records are kept while your account exists, as the record of your acceptance;
+          when you delete your account, they are deleted with it.
+        </li>
       </ul>
 
       <h2>Questions, requests, and grievances</h2>
       <p>
-        For any question, correction, copy of your data, deletion request, or complaint,{' '}
-        <SupportContact />. We will respond and, where we can act, act on it.
+        For any question, correction, deletion request, or complaint, <SupportContact />. We will
+        respond and, where we can act, act on it. (For a copy of your data or to delete it, the
+        self-service controls above are the fastest route.)
+      </p>
+      <p>
+        Deployment note: the support contact above is served from configuration
+        (<code>SUPPORT_CONTACT_URL</code>). It must be set before Credora launches to production,
+        so that this route always leads to a real destination.
       </p>
 
       <h2>Changes to this notice</h2>

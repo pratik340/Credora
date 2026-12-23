@@ -90,8 +90,8 @@ export default function TermsPage() {
         <li>You must verify your email address before your account works.</li>
         <li>One person, one account; keep your details current.</li>
         <li>
-          You can stop using Credora at any time and ask us to delete your account and data — see
-          the privacy notice for how.
+          You can stop using Credora at any time and delete your account and data yourself under{' '}
+          <a href="/settings">Data &amp; privacy</a> — the privacy notice explains what that covers.
         </li>
       </ul>
 

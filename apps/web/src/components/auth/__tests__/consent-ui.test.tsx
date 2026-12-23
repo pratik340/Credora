@@ -44,6 +44,46 @@ describe('legal pages render without authentication', () => {
     expect(screen.getByText(/questions, requests, and grievances/i)).toBeInTheDocument();
   });
 
+  it('privacy notice describes the self-service data rights that actually exist', () => {
+    render(<PrivacyPage />);
+    // Deletion and export are self-service under /settings (PR #11) — the
+    // notice must link them, not tell users to ask support.
+    const settingsLinks = screen.getAllByRole('link', { name: /data & privacy/i });
+    expect(settingsLinks.length).toBeGreaterThanOrEqual(2);
+    for (const link of settingsLinks) expect(link).toHaveAttribute('href', '/settings');
+    expect(screen.getByText(/re-enter/i, { exact: false })).toBeInTheDocument(); // password re-confirmation
+    expect(screen.getByText(/download a copy, yourself/i)).toBeInTheDocument();
+    expect(screen.queryByText(/being added separately/i)).toBeNull();
+    expect(screen.queryByText(/ask us for a copy/i)).toBeNull();
+  });
+
+  it('privacy notice states token lifetimes without claiming the rows are purged', () => {
+    render(<PrivacyPage />);
+    expect(screen.getByText(/after 24 hours/i)).toBeInTheDocument();
+    expect(screen.getByText(/after 1 hour/i, { exact: false })).toBeInTheDocument();
+    // Lazy cleanup is a future PR — the notice must not claim immediate removal.
+    expect(screen.getByText(/not removed immediately/i)).toBeInTheDocument();
+    expect(screen.queryByText(/tokens are removed/i)).toBeNull();
+  });
+
+  it('privacy notice keeps consent retention and the support-contact deployment note accurate', () => {
+    render(<PrivacyPage />);
+    expect(screen.getByText(/kept while your account exists/i)).toBeInTheDocument();
+    expect(screen.getByText(/deleted with it/i)).toBeInTheDocument();
+    // The env var is named in the notice's deployment note AND in the
+    // not-configured support state — both must point at the same knob.
+    expect(screen.getAllByText(/SUPPORT_CONTACT_URL/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/must be set before/i)).toBeInTheDocument();
+  });
+
+  it('terms points deletion at the self-service settings page', () => {
+    render(<TermsPage />);
+    const settingsLink = screen.getAllByRole('link', { name: /data & privacy/i });
+    expect(settingsLink.length).toBeGreaterThanOrEqual(1);
+    for (const link of settingsLink) expect(link).toHaveAttribute('href', '/settings');
+    expect(screen.queryByText(/ask us to delete/i)).toBeNull();
+  });
+
   it('terms: draft banner and the no-promise commitment', () => {
     render(<TermsPage />);
     expect(screen.getByRole('heading', { name: /terms of use/i })).toBeInTheDocument();
