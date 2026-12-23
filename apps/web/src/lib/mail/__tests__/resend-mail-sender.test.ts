@@ -139,7 +139,20 @@ describe('ResendMailSender failure semantics', () => {
 
     const output = log.mock.calls.map((call) => String(call[0])).join('\n');
     expect(output).not.toContain('SECRET-TOKEN');
-    expect(output).toContain('email dispatched via Resend');
+    expect(output).toContain('dispatched via Resend');
+  });
+
+  it('never logs the recipient email address on successful delivery', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { impl } = okFetch();
+    const sender = new ResendMailSender({ ...VALID_CONFIG, fetchImpl: impl });
+
+    await sender.send(senders({ kind: 'verify', to: 'pavan@credora.example' }));
+
+    const output = log.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(output).not.toContain('pavan@credora.example');
+    expect(output).not.toContain('credora.example');
+    expect(output).not.toContain(VERIFY_URL);
   });
 });
 

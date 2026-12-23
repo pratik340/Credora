@@ -135,8 +135,9 @@ export class ResendMailSender implements MailSender {
       // Status only — never the response body, which can echo mail content.
       throw new MailDeliveryError('PROVIDER', `provider returned HTTP ${response.status}`);
     }
-    // Redacted success line: kind and recipient only, never the URL.
+    // Redacted success line: mail kind and delivery status only — no
+    // recipient address, no token-bearing URL, no key, no response body.
     const label = mail.kind === 'already-registered' ? 'already-registered' : mail.kind;
-    console.log(`[mail:${label}] to=${mail.to} — email dispatched via Resend (link not logged)`);
+    console.log(`[mail:${label}] dispatched via Resend`);
   }
 }
