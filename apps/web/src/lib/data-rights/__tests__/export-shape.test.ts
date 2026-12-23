@@ -15,6 +15,18 @@ function rowFixture(): ExportUserRow {
   return {
     email: 'user@example.com',
     createdAt: new Date('2026-01-01T00:00:00Z'),
+    consents: [
+      {
+        kind: 'TERMS',
+        grantedAt: new Date('2026-01-01T00:05:00Z'),
+        revokedAt: null,
+      },
+      {
+        kind: 'PRIVACY',
+        grantedAt: new Date('2026-01-01T00:05:00Z'),
+        revokedAt: new Date('2026-06-01T00:00:00Z'),
+      },
+    ],
     profiles: [
       {
         id: 'profile_user',
@@ -144,7 +156,17 @@ describe('buildDataExport', () => {
     expect(json).not.toContain('passwordHash');
     expect(json).not.toContain('sessionVersion');
     expect(json).not.toContain('tokenHash');
-    expect(json).not.toContain('consents');
+  });
+
+  it('exports the consent trail with kind, ISO grantedAt, and null revokedAt when unset', () => {
+    const doc = buildDataExport(rowFixture(), now);
+    expect(doc.consents).toEqual([
+      { kind: 'TERMS', grantedAt: '2026-01-01T00:05:00.000Z', revokedAt: null },
+      { kind: 'PRIVACY', grantedAt: '2026-01-01T00:05:00.000Z', revokedAt: '2026-06-01T00:00:00.000Z' },
+    ]);
+    const json = JSON.stringify(doc);
+    expect(json).not.toContain('passwordHash');
+    expect(json).not.toContain('tokenHash');
   });
 
   it('serializes dates as ISO strings', () => {
@@ -168,8 +190,10 @@ describe('buildDataExport', () => {
     expect(must(profile.reportChecks[0]).findingsJson).toEqual([]);
   });
 
-  it('the select shape exports email and profile data only', () => {
+  it('the select shape exports email, consent trail, and profile data only', () => {
     const keys = Object.keys(exportUserSelect);
-    expect(keys).toEqual(['email', 'createdAt', 'profiles']);
+    expect(keys).toEqual(['email', 'createdAt', 'consents', 'profiles']);
+    const consentKeys = Object.keys((exportUserSelect.consents as { select: object }).select);
+    expect(consentKeys).toEqual(['kind', 'grantedAt', 'revokedAt']);
   });
 });

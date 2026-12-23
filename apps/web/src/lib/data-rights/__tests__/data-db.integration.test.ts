@@ -394,6 +394,14 @@ database('PostgreSQL integration — DPDP data rights', () => {
       select: { id: true },
     });
     await seedUserTree(userA.id);
+    // User B's consent trail: one revoked entry — its absence (and the
+    // overall count) proves cross-user consent isolation below.
+    await prisma.consentRecord.createMany({
+      data: [
+        { userId: userB.id, kind: 'TERMS', grantedAt: seededAt(0) },
+        { userId: userB.id, kind: 'PRIVACY', grantedAt: seededAt(0), revokedAt: seededAt(1) },
+      ],
+    });
     await prisma.creditProfile.create({
       data: {
         userId: userB.id,
@@ -423,6 +431,15 @@ database('PostgreSQL integration — DPDP data rights', () => {
     expect(doc.user.email).toBe('exporter@credora-test.example');
     expect(doc.profiles.map((p) => p.source).sort()).toEqual(['DEMO', 'USER_ENTERED']);
     expect(doc.profiles.flatMap((p) => p.accounts).map((a) => a.lender)).toContain('Sample Bank');
+
+    // Consent trail: exactly the requesting user's two seeded rows, ISO
+    // strings, revokedAt null — user B's revoked PRIVACY row is absent.
+    expect(doc.consents).toHaveLength(2);
+    expect(doc.consents.map((c) => c.kind).sort()).toEqual(['PRIVACY', 'TERMS']);
+    expect(doc.consents.every((c) => c.revokedAt === null)).toBe(true);
+    for (const consent of doc.consents) {
+      expect(consent.grantedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    }
 
     // Another user's data absent — by lender string and by profile identity.
     expect(json).not.toContain('Bank of the Other User');

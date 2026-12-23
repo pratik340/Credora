@@ -15,6 +15,16 @@ import type { Prisma } from '@prisma/client';
 export const exportUserSelect = {
   email: true,
   createdAt: true,
+  consents: {
+    orderBy: { grantedAt: 'asc' },
+    // Consent trail only — the DATA_DELETION record is included with its
+    // kind and timestamps; no credential or token material exists here.
+    select: {
+      kind: true,
+      grantedAt: true,
+      revokedAt: true,
+    },
+  },
   profiles: {
     orderBy: { createdAt: 'asc' },
     select: {
@@ -114,7 +124,14 @@ export interface DataExport {
   formatVersion: 1;
   exportedAt: string;
   user: { email: string; createdAt: string };
+  consents: ExportedConsent[];
   profiles: ExportedProfile[];
+}
+
+export interface ExportedConsent {
+  kind: string;
+  grantedAt: string;
+  revokedAt: string | null;
 }
 
 export interface ExportedProfile {
@@ -290,6 +307,11 @@ export function buildDataExport(user: ExportUserRow, exportedAt: Date): DataExpo
     formatVersion: 1,
     exportedAt: exportedAt.toISOString(),
     user: { email: user.email, createdAt: user.createdAt.toISOString() },
+    consents: user.consents.map((consent) => ({
+      kind: consent.kind,
+      grantedAt: consent.grantedAt.toISOString(),
+      revokedAt: iso(consent.revokedAt),
+    })),
     profiles: user.profiles.map(exportProfile),
   };
 }
