@@ -23,6 +23,29 @@ export interface AlreadyRegisteredMail {
 
 export type OutgoingMail = VerificationMail | ResetMail | AlreadyRegisteredMail;
 
+/**
+ * Why a mail send failed. UNCONFIGURED: the environment never wired a real
+ * provider (missing MAIL_PROVIDER / key / sender). PROVIDER: the vendor
+ * rejected or dropped the send. The detail text NEVER carries the API key,
+ * the recipient's token-bearing links, or raw provider response bodies.
+ */
+export type MailDeliveryReason = 'UNCONFIGURED' | 'PROVIDER';
+
+/**
+ * Thrown by a mail adapter when mail was NOT sent. Auth actions catch this
+ * and return an explicit failure — a success message must never be shown for
+ * an email that did not go out.
+ */
+export class MailDeliveryError extends Error {
+  readonly reason: MailDeliveryReason;
+
+  constructor(reason: MailDeliveryReason, detail: string) {
+    super(`Mail not sent (${reason}): ${detail}`);
+    this.name = 'MailDeliveryError';
+    this.reason = reason;
+  }
+}
+
 export interface MailSender {
   send(mail: OutgoingMail): Promise<void>;
 }
