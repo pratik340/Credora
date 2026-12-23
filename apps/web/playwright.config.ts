@@ -82,7 +82,10 @@ export default defineConfig({
     // (env above passes DATABASE_URL: the validated disposable target.)
     url: 'http://127.0.0.1:3100/login',
     cwd: path.join(__dirname, '..', '..'),
-    reuseExistingServer: !process.env.CI,
+    // Never reuse a pre-existing server (local or CI): if port 3100 is
+    // already occupied, the run must FAIL rather than silently execute
+    // against an untracked server whose database/env provenance is unknown.
+    reuseExistingServer: false,
     timeout: 600_000,
   },
 });
