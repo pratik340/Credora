@@ -41,9 +41,15 @@ export function securityHeaders() {
   ].join('; ');
   return [
     { key: 'Content-Security-Policy', value: csp },
-    // Two years; preload is deliberate — the deployment target (Vercel Mumbai)
-    // serves everything over HTTPS.
-    { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+    // Conservative, non-preload HSTS. max-age is 90 days: long enough to
+    // enforce HTTPS meaningfully, short enough to roll back without stranding
+    // users. Deliberately NO 'preload' — preload submission is effectively
+    // permanent (browser-compiled lists) and requires committing every
+    // subdomain to HTTPS, which this product cannot promise yet — and NO
+    // 'includeSubDomains', because nothing but the app origin is under
+    // Credora control today. Revisit only with a domain-wide HTTPS posture
+    // and a deliberate preload-list submission decision.
+    { key: 'Strict-Transport-Security', value: 'max-age=7776000' },
     { key: 'X-Content-Type-Options', value: 'nosniff' },
     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
     { key: 'X-Frame-Options', value: 'DENY' },

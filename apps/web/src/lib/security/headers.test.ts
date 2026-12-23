@@ -40,10 +40,19 @@ describe('securityHeaders()', () => {
     expect(csp).not.toMatch(/https?:\/\//);
   });
 
-  it('enforces long-lived HSTS with subdomains and preload', () => {
+  it('ships conservative non-preload HSTS', () => {
+    // No 'preload': list submission is effectively permanent and requires a
+    // domain-wide HTTPS commitment this product has not made. No
+    // 'includeSubDomains': only the app origin is under Credora control.
     expect(headers.find((h) => h.key === 'Strict-Transport-Security')?.value).toBe(
-      'max-age=63072000; includeSubDomains; preload',
+      'max-age=7776000',
     );
+  });
+
+  it('never implies preload-list readiness', () => {
+    const hsts = headers.find((h) => h.key === 'Strict-Transport-Security')?.value ?? '';
+    expect(hsts).not.toContain('preload');
+    expect(hsts).not.toContain('includeSubDomains');
   });
 
   it('disables MIME sniffing and cross-origin framing', () => {
