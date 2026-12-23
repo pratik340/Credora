@@ -60,7 +60,12 @@ describe('mailFailureMessage mapping', () => {
     expect(message).not.toBeNull();
     expect(message).not.toContain('re_secret-key-not-real');
     expect(message).not.toContain('resend.com');
-    expect(message).toMatch(/could not send the email/i);
+    // Exact wording (review fix): clear retry-later, no support reference —
+    // this app has no configured support URL or inbox to point at.
+    expect(message).toBe(
+      'We could not send the email right now, so this step did not complete. Please try again in a little while.',
+    );
+    expect(message).not.toMatch(/support/i);
   });
 
   it('returns null for any other error so the caller can rethrow it', () => {

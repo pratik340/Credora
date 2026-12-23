@@ -113,6 +113,14 @@ export class PrismaAuthDb implements AuthDb {
     now: Date;
   }): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      // Per-user serialization (review fix): lock the user row FIRST, so two
+      // concurrent rotations for the same address cannot interleave the
+      // consume/insert pair under READ COMMITTED — each transaction either
+      // sees the other's token or blocks until it commits. Parameterized
+      // tagged-template SQL only; the userId never enters the query as text.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "User" WHERE id = ${input.userId} FOR UPDATE`;
+      if (locked.length === 0) return; // user vanished: nothing to rotate, nothing persisted
       // One transaction: every outstanding verify link dies as the fresh one
       // is created — both apply, or neither does.
       await tx.authToken.updateMany({

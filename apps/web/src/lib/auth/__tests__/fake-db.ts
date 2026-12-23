@@ -67,8 +67,10 @@ export class InMemoryAuthDb implements AuthDb {
     expiresAt: Date;
     now: Date;
   }): Promise<void> {
-    // Mirrors the Prisma transaction: consume every outstanding verify token
-    // and create the fresh one in one atomic pass — nothing partial.
+    // Mirrors the Prisma transaction: a missing user rotates nothing (the
+    // real impl's row lock finds no row and returns), then — atomically —
+    // every outstanding verify token is consumed and the fresh one created.
+    if (!this.users.has(input.userId)) return;
     for (const t of this.tokens) {
       if (t.userId === input.userId && t.purpose === 'EMAIL_VERIFY' && t.consumedAt === null) {
         t.consumedAt = input.now;

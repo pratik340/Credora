@@ -47,6 +47,6 @@ export function mailSenderFromEnv(env: MailEnv): MailSender {
  */
 export function mailFailureMessage(error: unknown): string | null {
   return error instanceof MailDeliveryError
-    ? 'We could not send the email right now, so this step did not complete. Please try again in a little while; if it keeps failing, contact support.'
+    ? 'We could not send the email right now, so this step did not complete. Please try again in a little while.'
     : null;
 }
