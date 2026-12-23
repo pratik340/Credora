@@ -69,6 +69,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Prisma 7 no longer generates the client on install, and the seed step
+      # imports @prisma/client — generate before migrate/seed (same as the ci
+      # and integration-tests jobs; the output lands in the root node_modules
+      # that root-run tsx resolves against).
+      - name: Prisma generate
+        run: npx prisma generate
+
       - name: Migrate on a fresh database
         run: npx prisma migrate deploy
 
