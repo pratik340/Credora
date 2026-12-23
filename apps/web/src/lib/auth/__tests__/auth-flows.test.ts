@@ -48,7 +48,7 @@ const EMAIL = 'pavan@credora.example';
 describe('register → verify → login → reset flow (P0 acceptance)', () => {
   it('registers an unverified user, sends a verify link, and records consent', async () => {
     const { ctx, db, mailer } = makeCtx();
-    const result = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    const result = await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     expect(result).toEqual({ ok: true });
 
     const user = await db.findUserByEmail(EMAIL);
@@ -64,7 +64,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('verifies via the emailed token, then login succeeds with the right password', async () => {
     const { ctx, db, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const verifyMail = mailer.sent[0];
     const token = verifyMail?.kind === 'verify' ? verifyMail.verificationUrl.split('token=')[1] ?? '' : '';
     expect(token).not.toBe('');
@@ -80,7 +80,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('rejects login before email verification', async () => {
     const { ctx } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const login = await authorizeUser({ email: EMAIL, password: PASSWORD }, ctx, '2.2.2.2');
     expect(login).toEqual({ ok: false, error: { code: 'UNVERIFIED_EMAIL' } });
   });
@@ -93,7 +93,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('resets the password with the 1h token; old password stops working', async () => {
     const { ctx, db, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const verifyMail = mailer.sent[0];
     await verifyEmail(
       verifyMail?.kind === 'verify' ? verifyMail.verificationUrl.split('token=')[1] ?? '' : '',
@@ -119,7 +119,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('rejects the second use of the same verification token (single-use, atomic)', async () => {
     const { ctx, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const mail = mailer.sent[0];
     const token = mail?.kind === 'verify' ? mail.verificationUrl.split('token=')[1] ?? '' : '';
 
@@ -130,7 +130,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('rejects an expired reset token', async () => {
     const { ctx, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
 
     // Issue a reset token at t0, then advance the clock past the 1h TTL.
     await requestPasswordReset({ email: EMAIL, ip: '9.9.9.9' }, ctx);
@@ -146,14 +146,14 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('registration of an existing email sends a notice and creates nothing (no enumeration)', async () => {
     const { ctx, db, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     // Verify first — an UNVERIFIED re-registration re-issues a link instead
     // (failed-delivery recovery); only a VERIFIED address gets the notice.
     const mail = mailer.sent[0];
     await verifyEmail(mail?.kind === 'verify' ? mail.verificationUrl.split('token=')[1] ?? '' : '', ctx);
     const before = db.users.size;
 
-    const second = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8' }, ctx);
+    const second = await registerUser({ email: EMAIL, password: 'different 999', ip: '5.6.7.8', acceptedTerms: true }, ctx);
     expect(second).toEqual({ ok: true });
     expect(db.users.size).toBe(before);
     expect(mailer.sent.at(-1)?.kind).toBe('already-registered');
@@ -161,7 +161,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('password-reset responses never reveal whether the account exists', async () => {
     const { ctx, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     mailer.sent.length = 0; // ignore the verify mail from registration
 
     const ghost = await requestPasswordReset({ email: 'ghost@credora.example', ip: '1.2.3.4' }, ctx);
@@ -172,18 +172,18 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('rejects invalid registration input at the boundary', async () => {
     const { ctx, db } = makeCtx();
-    const short = await registerUser({ email: EMAIL, password: 'short1', ip: '1.2.3.4' }, ctx);
+    const short = await registerUser({ email: EMAIL, password: 'short1', ip: '1.2.3.4', acceptedTerms: true }, ctx);
     expect(short.ok).toBe(false);
-    const noDigit = await registerUser({ email: EMAIL, password: 'no digits here', ip: '1.2.3.4' }, ctx);
+    const noDigit = await registerUser({ email: EMAIL, password: 'no digits here', ip: '1.2.3.4', acceptedTerms: true }, ctx);
     expect(noDigit.ok).toBe(false);
-    const badEmail = await registerUser({ email: 'not-an-email', password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    const badEmail = await registerUser({ email: 'not-an-email', password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     expect(badEmail.ok).toBe(false);
     expect(db.users.size).toBe(0);
   });
 
   it('invalidates outstanding reset tokens once one is used', async () => {
     const { ctx, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
 
     await requestPasswordReset({ email: EMAIL, ip: '1.2.3.4' }, ctx);
     await requestPasswordReset({ email: EMAIL, ip: '1.2.3.4' }, ctx);
@@ -232,7 +232,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('counts missing-credential attempts toward the per-ACCOUNT bucket when a valid email is present', async () => {
     const { ctx } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     // Five attempts from five DIFFERENT IPs: only the account dimension fills.
     for (let i = 0; i < 5; i += 1) {
       const r = await authorizeUser({ email: EMAIL, password: undefined }, ctx, `10.20.0.${i}`);
@@ -246,7 +246,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
     const { ctx } = makeCtx();
     const results = [];
     for (let i = 0; i < 6; i += 1) {
-      results.push(await registerUser({ email: `u${i}@credora.example`, password: PASSWORD, ip: '7.7.7.7' }, ctx));
+      results.push(await registerUser({ email: `u${i}@credora.example`, password: PASSWORD, ip: '7.7.7.7', acceptedTerms: true }, ctx));
     }
     expect(results.slice(0, 5).every((r) => r.ok)).toBe(true);
     expect(results[5]?.ok).toBe(false);
@@ -255,7 +255,7 @@ describe('register → verify → login → reset flow (P0 acceptance)', () => {
 
   it('rate-limits password-reset requests', async () => {
     const { ctx, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     let last;
     for (let i = 0; i < 6; i += 1) {
       last = await requestPasswordReset({ email: EMAIL, ip: '8.8.8.8' }, ctx);
@@ -347,7 +347,7 @@ describe('failed-delivery recovery (unverified re-registration)', () => {
 describe('token hashing discipline', () => {
   it('never stores the raw token — only its SHA-256 hash', async () => {
     const { ctx, db, mailer } = makeCtx();
-    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4' }, ctx);
+    await registerUser({ email: EMAIL, password: PASSWORD, ip: '1.2.3.4', acceptedTerms: true }, ctx);
     const mail = mailer.sent[0];
     const raw = mail?.kind === 'verify' ? mail.verificationUrl.split('token=')[1] ?? '' : '';
     for (const t of db.tokens) {

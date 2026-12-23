@@ -16,9 +16,15 @@ export const passwordSchema = z
   .regex(/[a-zA-Z]/, 'Password must contain a letter')
   .regex(/[0-9]/, 'Password must contain a number');
 
+/** The registration consent gate: acceptance must be explicit (P5). */
+export const consentAcceptedSchema = z
+  .boolean()
+  .refine((accepted) => accepted, { message: 'Accept the Terms and privacy notice to register' });
+
 export const registerSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
+  acceptedTerms: consentAcceptedSchema,
 });
 
 export const rawTokenSchema = z

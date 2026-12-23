@@ -263,6 +263,53 @@ button[type='submit']:disabled {
   cursor: not-allowed;
 }
 
+/* Registration consent step (P5): notice first, then the affirmative checkbox. */
+
+.consent-notice {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  color: #1a1a1a;
+}
+
+.consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.consent-row input[type='checkbox'] {
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.15rem;
+  flex-shrink: 0;
+}
+
+.consent-row label {
+  font-weight: 400;
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.consent-row a {
+  color: #1a5fb4;
+}
+
+.consent-row input:focus-visible {
+  outline: 2px solid #1a5fb4;
+  outline-offset: 2px;
+}
+
+/* Draft banner on the legal pages. */
+
+.draft-banner {
+  background: #fff8e1;
+  border: 1px solid #e6c200;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  font-size: 0.9rem;
+  margin: 0 0 1.25rem;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .alert,
   .form-field input {

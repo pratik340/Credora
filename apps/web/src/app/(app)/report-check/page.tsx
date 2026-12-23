@@ -7,6 +7,7 @@ import { PrismaReportCheckStore } from '@/lib/report-check/store';
 import { DemoBanner } from '@/components/dashboard/DemoBanner';
 import { ReportCheckForm } from '@/components/report-check/ReportCheckForm';
 import { FindingsPanel } from '@/components/report-check/FindingsPanel';
+import { SupportContact } from '@/components/legal/SupportContact';
 
 /**
  * The P4 report checker — fully server-rendered shell around the structured
@@ -54,7 +55,9 @@ export default async function ReportCheckPage() {
             Try again
           </a>
         </p>
-        <p className="hint">If this keeps happening, please contact support.</p>
+        <p className="hint">
+          If this keeps happening, please <SupportContact className="support-link" />.
+        </p>
       </section>
     );
   }

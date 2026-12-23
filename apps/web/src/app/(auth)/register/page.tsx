@@ -35,6 +35,10 @@ export default function RegisterPage() {
   // the historic GET /register?email=…&password=… leak is unreachable.
   const [isReady, setReady] = useState(false);
   useEffect(() => setReady(true), []);
+  // Consent gate (P5): the notice is presented BEFORE consent is recorded —
+  // the checkbox is the affirmative act, and the action carries it explicitly.
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [consentError, setConsentError] = useState<string | undefined>(undefined);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -42,8 +46,15 @@ export default function RegisterPage() {
     if (!isReady) return;
     const errors = validate(email, password);
     setFieldErrors(errors);
-    if (errors.email || errors.password) return;
-    await run(() => registerAction({ email, password }));
+    // Consent is validated client-side for immediate feedback AND enforced
+    // again by the Zod schema on the server — the UI can never be the only gate.
+    if (!acceptedTerms) {
+      setConsentError('Please accept the Terms and privacy notice to continue.');
+    } else {
+      setConsentError(undefined);
+    }
+    if (errors.email || errors.password || !acceptedTerms) return;
+    await run(() => registerAction({ email, password, acceptedTerms }));
   }
 
   return (
@@ -85,6 +96,35 @@ export default function RegisterPage() {
             autoComplete="new-password"
             disabled={isPending || !isReady}
           />
+          <div className="form-field consent-field">
+            <p className="consent-notice" id="consent-notice">
+              Before you continue: read how Credora handles your data and the rules for using it.
+            </p>
+            <div className="consent-row">
+              <input
+                id="acceptedTerms"
+                name="acceptedTerms"
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={(event) => {
+                  setAcceptedTerms(event.target.checked);
+                  if (event.target.checked) setConsentError(undefined);
+                }}
+                aria-describedby={consentError ? 'acceptedTerms-error' : 'consent-notice'}
+                aria-invalid={consentError ? true : undefined}
+                disabled={isPending || !isReady}
+              />
+              <label htmlFor="acceptedTerms">
+                I agree to the <a href="/terms">Terms of use</a> and the{' '}
+                <a href="/privacy">privacy notice</a>.
+              </label>
+            </div>
+            {consentError ? (
+              <p className="field-error" id="acceptedTerms-error" role="alert">
+                {consentError}
+              </p>
+            ) : null}
+          </div>
           <SubmitButton isPending={isPending} pendingLabel="Creating account…" disabled={!isReady}>
             Create account
           </SubmitButton>
