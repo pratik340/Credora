@@ -40,6 +40,11 @@ const prisma = new PrismaClient({
 
 const DEMO_PASSWORD = 'Demo-Credora-2026';
 
+/** process.env.NODE_ENV is typed read-only; the seeder reads it at runtime. */
+function setNodeEnv(value: string | undefined): void {
+  (process.env as Record<string, string | undefined>).NODE_ENV = value;
+}
+
 const noMail: MailSender = { send: async () => undefined };
 
 function authCtx(now: Date): AuthCtx {
@@ -264,6 +269,62 @@ database('PostgreSQL integration — demo seed, firewall, and login path', () =>
       expect(plan!.items.map((item) => item.kind)).toContain('REDUCE_UTILIZATION');
     } finally {
       delete process.env.DEMO_PASSWORD;
+    }
+  });
+
+  it('fail-closed: refuses to seed with DEMO_PASSWORD set in production, leaving the demo identity non-loginable', async () => {
+    // Baseline first: the identity exists in its dev form, then a production
+    // run with DEMO_PASSWORD set must change nothing about it.
+    delete process.env.DEMO_PASSWORD;
+    await runSeed();
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    setNodeEnv('production');
+    process.env.DEMO_PASSWORD = DEMO_PASSWORD;
+    try {
+      await expect(runSeed()).rejects.toThrow(/DEMO_PASSWORD is set in production/);
+
+      const user = await prisma.user.findUnique({
+        where: { email: DEMO_EMAIL },
+        select: { passwordHash: true, emailVerifiedAt: true },
+      });
+      expect(user).not.toBeNull();
+      expect(user!.passwordHash).toBe('DEMO-NO-LOGIN');
+      expect(user!.emailVerifiedAt).toBeNull();
+    } finally {
+      setNodeEnv(prevNodeEnv);
+      delete process.env.DEMO_PASSWORD;
+    }
+  });
+
+  it('fail-closed: an empty or whitespace-only DEMO_PASSWORD is set-and-invalid in production', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    setNodeEnv('production');
+    process.env.DEMO_PASSWORD = '   ';
+    try {
+      await expect(runSeed()).rejects.toThrow(/DEMO_PASSWORD is set in production/);
+    } finally {
+      setNodeEnv(prevNodeEnv);
+      delete process.env.DEMO_PASSWORD;
+    }
+  });
+
+  it('production with DEMO_PASSWORD properly absent still seeds the non-loginable placeholder identity', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    setNodeEnv('production');
+    delete process.env.DEMO_PASSWORD;
+    try {
+      await runSeed();
+
+      const user = await prisma.user.findUnique({
+        where: { email: DEMO_EMAIL },
+        select: { passwordHash: true, emailVerifiedAt: true },
+      });
+      expect(user).not.toBeNull();
+      expect(user!.passwordHash).toBe('DEMO-NO-LOGIN');
+      expect(user!.emailVerifiedAt).toBeNull();
+    } finally {
+      setNodeEnv(prevNodeEnv);
     }
   });
 });

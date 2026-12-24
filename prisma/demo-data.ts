@@ -61,6 +61,27 @@ export function parseDemoPassword(
   return { ok: true, password: parsed.data };
 }
 
+/**
+ * Fail-closed production guard: a loginable demo account must never exist in
+ * production, so seeding with an explicit NODE_ENV=production while
+ * DEMO_PASSWORD is present is forbidden — ANY value counts, including empty
+ * or whitespace-only (those are set-and-invalid, not an off state). Only the
+ * exact string "production" triggers it: the seed script routinely runs with
+ * NODE_ENV undefined, and every other value keeps the current behavior.
+ */
+export function assertNoDemoLoginInProduction(
+  nodeEnv: string | undefined,
+  rawDemoPassword: string | undefined,
+): { ok: true } | { ok: false; message: string } {
+  if (nodeEnv !== 'production') return { ok: true };
+  if (rawDemoPassword === undefined) return { ok: true };
+  return {
+    ok: false,
+    message:
+      'DEMO_PASSWORD is set in production; demo login is forbidden outside non-production environments. Unset DEMO_PASSWORD before seeding production.',
+  };
+}
+
 /** UTC midnight, `offsetDays` before `now` — the seeder's backdating anchor. */
 export function seedDate(now: Date, offsetDays: number): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offsetDays));

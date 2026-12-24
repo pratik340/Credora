@@ -9,6 +9,9 @@
  * a loginable account through the ORDINARY credentials path. No auth code
  * changes; leaving DEMO_PASSWORD unset keeps the account exactly as
  * non-loginable as before. The password (and its hash) is never logged.
+ * Fail-closed: with NODE_ENV=production the seed aborts whenever
+ * DEMO_PASSWORD is set at all — a loginable demo account cannot exist in
+ * production, even by accident.
  *
  * Idempotent: re-running against the same database re-runs the engine on the
  * same drafts and leaves the same dataset (snapshot rows are deduped per UTC
@@ -26,6 +29,7 @@ import {
   SNAPSHOT_DAYS,
   buildDemoProfileData,
   buildEnginePlan,
+  assertNoDemoLoginInProduction,
   parseDemoPassword,
   seedDate,
   toEngineInputForDay,
@@ -54,6 +58,13 @@ async function ensureDemoUser(password: string | null, now: Date): Promise<{ use
 
 async function main(): Promise<void> {
   const now = new Date();
+  // Fail-closed BEFORE any write: an accidentally-set DEMO_PASSWORD in a
+  // production environment must abort the seed (non-zero exit) rather than
+  // silently create a loginable demo account there. Any value counts as set.
+  const prodGate = assertNoDemoLoginInProduction(process.env.NODE_ENV, process.env.DEMO_PASSWORD);
+  if (!prodGate.ok) {
+    throw new Error(prodGate.message);
+  }
   const gate = parseDemoPassword(process.env.DEMO_PASSWORD);
   if (!gate.ok) {
     // Fail loudly, name the variable, never echo the offending value.

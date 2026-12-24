@@ -7,6 +7,7 @@ import {
   buildDemoProfileData,
   buildEnginePlan,
   analyzeForDay,
+  assertNoDemoLoginInProduction,
   parseDemoPassword,
   seedDate,
   toEngineInputForDay,
@@ -180,5 +181,30 @@ describe('login credentials the seeder writes', () => {
 
   it('pins the demo email', () => {
     expect(DEMO_EMAIL).toBe('demo@credora.example');
+  });
+});
+
+describe('fail-closed production guard', () => {
+  it('forbids seeding with DEMO_PASSWORD set in production, whatever the value', () => {
+    const forbidden = assertNoDemoLoginInProduction('production', 'Demo-Credora-2026');
+    expect(forbidden.ok).toBe(false);
+    if (forbidden.ok) return;
+    expect(forbidden.message).toMatch(/DEMO_PASSWORD is set in production/);
+  });
+
+  it('treats empty and whitespace-only values as set-and-invalid, not as the off state', () => {
+    expect(assertNoDemoLoginInProduction('production', '').ok).toBe(false);
+    expect(assertNoDemoLoginInProduction('production', '   ').ok).toBe(false);
+  });
+
+  it('allows production only when DEMO_PASSWORD is properly absent', () => {
+    expect(assertNoDemoLoginInProduction('production', undefined).ok).toBe(true);
+  });
+
+  it('triggers only on the exact string production — other or missing NODE_ENV keeps current behavior', () => {
+    expect(assertNoDemoLoginInProduction(undefined, 'Demo-Credora-2026').ok).toBe(true);
+    expect(assertNoDemoLoginInProduction('development', 'Demo-Credora-2026').ok).toBe(true);
+    expect(assertNoDemoLoginInProduction('test', 'Demo-Credora-2026').ok).toBe(true);
+    expect(assertNoDemoLoginInProduction('Production', 'Demo-Credora-2026').ok).toBe(true);
   });
 });

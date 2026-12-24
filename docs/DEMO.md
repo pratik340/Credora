@@ -135,4 +135,6 @@ Register a throwaway account live:
 
 Production deployments leave `DEMO_PASSWORD` **unset**. The seeder then
 creates the demo identity non-loginable — placeholder hash, no verified
-email — which is the pre-existing, intended production behavior.
+email — which is the pre-existing, intended production behavior. This is
+enforced, not just documented: with `NODE_ENV=production`, the seeder fails
+closed (explicit error, non-zero exit) if `DEMO_PASSWORD` is set at all.
