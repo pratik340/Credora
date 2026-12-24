@@ -65,6 +65,23 @@ function enforceBoth(
   return null;
 }
 
+/**
+ * registerUser return-path map (P5-H timing equalization). Every path after
+ * the rate-limit check:
+ *
+ * 1. RATE_LIMITED — refused before any lookup, identically for registered and
+ *    unregistered addresses; carries no registration signal, nothing to equalize.
+ * 2. UNVERIFIED re-issue (failed-delivery recovery) — real work (token
+ *    rotation + verify mail) is kept; fakeVerifyForTiming() covers the
+ *    argon2id gap this path otherwise skips.
+ * 3. VERIFIED exists (notice mail) — fakeVerifyForTiming() then the notice.
+ * 4. Fresh registration — hashPassword() itself sets the timing baseline.
+ *
+ * Paths 2–4 are what an enumeration probe compares; each now spends
+ * comparable argon2id time. Response shapes, error codes, and rate-limit
+ * semantics are unchanged (INVALID_INPUT fires before the rate-limit check
+ * and never touches the database, so it needs no equalizer).
+ */
 /** Register: create an unverified user, issue a 24h email-verify token, send mail. */
 export async function registerUser(
   raw: { email: string; password: string; ip: string; acceptedTerms: boolean },
@@ -84,6 +101,11 @@ export async function registerUser(
 
   const existing = await ctx.db.findUserByEmail(parsed.data.email);
   if (existing) {
+    // Every found-email response must spend comparable argon2id time to the
+    // fresh-registration path below — otherwise response timing alone reveals
+    // which addresses are registered. Runs exactly once per exists-path
+    // return; the unverified re-issue branch keeps its real work on top.
+    await fakeVerifyForTiming();
     if (existing.emailVerifiedAt === null) {
       // Failed-delivery recovery (review fix): the first attempt may have
       // persisted this user and then failed to send the link. Re-registering
