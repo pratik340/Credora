@@ -125,3 +125,77 @@ jobs:
         # plan-db); --no-file-parallelism serializes them — the suites share
         # one database and clear ALL rows between tests.
         run: npm test -w @credora/web -- integration --no-file-parallelism
+
+  # P5-I: keyboard-only Playwright smoke. A keyboard-driven journey with
+  # Tab/Space/Enter only: tab order through the login and registration forms
+  # (the registration consent toggle is asserted WITHOUT submitting), then a
+  # keyboard sign-in as a fixture-created verified user (pre-created directly
+  # in the database by e2e/fixtures/create-verified-user.ts — registration
+  # and live email verification are NOT exercised in the test), ending on
+  # the skip link (first Tab stop, Enter moves focus to main content) and
+  # exactly one aria-current nav link. Runs against a DISPOSABLE local
+  # postgres — never any shared or production database.
+  e2e-keyboard-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: credora
+          POSTGRES_PASSWORD: credora
+          POSTGRES_DB: credora_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U credora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Designated disposable E2E database — validated (host + database
+      # name) by apps/web/e2e/lib/db-isolation.ts BEFORE prisma migrate
+      # deploy or app startup. playwright.config.ts exports it as
+      # DATABASE_URL for the webServer (migrate, fixture, app) so the
+      # migration, the fixture, and the app all use the SAME validated
+      # target. Never a general-purpose or production DATABASE_URL.
+      E2E_DATABASE_URL: postgresql://credora:credora@localhost:5432/credora_e2e
+      NEXTAUTH_URL: http://127.0.0.1:3100
+      NEXTAUTH_SECRET: e2e-smoke-only-secret
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prisma generate
+        # Prisma 7 does not generate the client on install; the production
+        # build and server (next build + next start via the webServer
+        # command) and prisma migrate deploy both need it.
+        run: npx prisma generate
+
+      - name: Install Playwright chromium only
+        run: npx playwright install --with-deps chromium
+
+      - name: Keyboard-only smoke (disposable local postgres)
+        # playwright.config.ts migrates this job's disposable postgres,
+        # seeds the verified user via the fixture, builds the real
+        # production bundle (next build), and serves it with `next start`
+        # — never `next dev` (the app's strict CSP forbids dev-mode
+        # eval, and the smoke must exercise the app exactly as shipped).
+        # The server runs with a placeholder Resend key that is never
+        # used: sign-in requires no mail, and no registration is
+        # submitted during the test.
+        run: npm run test:e2e -w @credora/web
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7

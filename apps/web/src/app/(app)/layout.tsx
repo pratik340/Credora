@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <header className="app-header">
         <AppNav signedIn={Boolean(session)} />
       </header>
-      <main id="main-content" className="app-main">
+      <main id="main-content" className="app-main" tabIndex={-1}>
         {children}
       </main>
     </div>

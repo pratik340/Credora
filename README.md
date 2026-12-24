@@ -22,6 +22,30 @@ npm test            # Vitest unit + flow tests
 npm run build       # production build
 ```
 
+## E2E smoke test
+
+The keyboard-only Playwright smoke (`npm run test:e2e`) migrates, seeds, and
+serves against a DESIGNATED disposable PostgreSQL database, validated
+fail-closed before anything runs (`apps/web/e2e/lib/db-isolation.ts`):
+
+- Set **`E2E_DATABASE_URL`** — the only variable the E2E suite reads. There
+  is no fallback to the general-purpose `DATABASE_URL`, which may point at a
+  production-like database.
+- Only disposable local targets are approved: host `localhost`/`127.0.0.1`
+  with database `credora_test` (local) or `credora_e2e` (the CI
+  `e2e-keyboard-smoke` service). Anything else — remote host, unapproved
+  name, missing config — aborts before `prisma migrate deploy` or app
+  startup, with credentials redacted in the error.
+
+Local disposable setup (password is local-only; pick anything):
+
+```bash
+sudo -u postgres createdb credora_test
+sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'test';"
+export E2E_DATABASE_URL="postgresql://postgres:test@localhost:5432/credora_test"
+npm run test:e2e -w @credora/web
+```
+
 ## Repository layout
 
 - `apps/web` — Next.js App Router: UI, server actions, auth (email-first; sessions via NextAuth Credentials only)
