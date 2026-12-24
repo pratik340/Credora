@@ -1,4 +1,29 @@
 import type { AuthTokenPurpose, PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
+
+/**
+ * Lazy purge of one user's stale tokens (P5-H): rows that are consumed or
+ * already expired have no remaining use — a consumed token fails single-use
+ * validation and an expired one fails the expiry check — so they are deleted
+ * opportunistically inside existing write transactions. Bounded and
+ * index-friendly: always scoped to one userId + purpose (the @@index([userId,
+ * purpose]) prefix). Lazy only — no background jobs; rows for users who never
+ * transact again are reclaimed by no one, which is the accepted trade.
+ */
+async function purgeStaleTokens(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  purpose: AuthTokenPurpose,
+  now: Date,
+): Promise<void> {
+  await tx.authToken.deleteMany({
+    where: {
+      userId,
+      purpose,
+      OR: [{ consumedAt: { not: null } }, { expiresAt: { lt: now } }],
+    },
+  });
+}
 
 /**
  * The narrow slice of persistence the auth flows need. Application-owned
@@ -19,6 +44,8 @@ export interface AuthDb {
     tokenHash: string;
     purpose: AuthTokenPurpose;
     expiresAt: Date;
+    /** Current time — issuance lazily purges the user's stale tokens in the same transaction. */
+    now: Date;
   }): Promise<void>;
 
   /**
@@ -102,8 +129,21 @@ export class PrismaAuthDb implements AuthDb {
     tokenHash: string;
     purpose: AuthTokenPurpose;
     expiresAt: Date;
+    now: Date;
   }): Promise<void> {
-    await this.prisma.authToken.create({ data: input });
+    await this.prisma.$transaction(async (tx) => {
+      // Issuance is the natural sweep point: the user is transacting anyway,
+      // so their dead rows go out with the same commit that adds a live one.
+      await purgeStaleTokens(tx, input.userId, input.purpose, input.now);
+      await tx.authToken.create({
+        data: {
+          userId: input.userId,
+          tokenHash: input.tokenHash,
+          purpose: input.purpose,
+          expiresAt: input.expiresAt,
+        },
+      });
+    });
   }
 
   async rotateVerificationToken(input: {
@@ -122,7 +162,8 @@ export class PrismaAuthDb implements AuthDb {
         SELECT id FROM "User" WHERE id = ${input.userId} FOR UPDATE`;
       if (locked.length === 0) return; // user vanished: nothing to rotate, nothing persisted
       // One transaction: every outstanding verify link dies as the fresh one
-      // is created — both apply, or neither does.
+      // is created — both apply, or neither does. The rotation sweep also
+      // reclaims this user's consumed/expired verify rows (P5-H lazy purge).
       await tx.authToken.updateMany({
         where: {
           userId: input.userId,
@@ -131,6 +172,7 @@ export class PrismaAuthDb implements AuthDb {
         },
         data: { consumedAt: input.now },
       });
+      await purgeStaleTokens(tx, input.userId, 'EMAIL_VERIFY', input.now);
       await tx.authToken.create({
         data: {
           userId: input.userId,
@@ -175,6 +217,8 @@ export class PrismaAuthDb implements AuthDb {
         where: { id: token.userId },
         data: { emailVerifiedAt: input.now },
       });
+      // Purge LAST: the findUnique above still needs this token's row.
+      await purgeStaleTokens(tx, token.userId, 'EMAIL_VERIFY', input.now);
       return { userId: token.userId };
     });
   }
@@ -218,6 +262,12 @@ export class PrismaAuthDb implements AuthDb {
         },
         data: { consumedAt: input.now },
       });
+      // Deliberately NO lazy purge here (P5-H): resetPassword keys redemption
+      // attempts by the token owner's account — including REPLAYED attempts
+      // with already-consumed tokens — so consumed rows must survive until
+      // the next issuance sweep reclaims them. Purging here would drop those
+      // attempts into an unattributed per-token bucket, weakening the
+      // per-account redemption cap.
       return { userId: token.userId };
     });
   }

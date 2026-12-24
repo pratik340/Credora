@@ -1,6 +1,26 @@
 import type { AuthTokenPurpose } from '@prisma/client';
 import type { AuthDb } from '../auth-db';
 
+/**
+ * Lazy purge of one user's stale tokens (P5-H): consumed or already-expired
+ * rows have no remaining use, so issuance and atomic consumption reclaim them
+ * in the same pass. Mirrors purgeStaleTokens in the Prisma adapter exactly —
+ * always scoped to one userId + purpose.
+ */
+function purgeStaleTokens(
+  tokens: AuthTokenRow[],
+  userId: string,
+  purpose: AuthTokenPurpose,
+  now: Date,
+): void {
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    const t = tokens[i];
+    if (t?.userId === userId && t.purpose === purpose && (t.consumedAt !== null || t.expiresAt < now)) {
+      tokens.splice(i, 1);
+    }
+  }
+}
+
 interface AuthTokenRow {
   id: string;
   userId: string;
@@ -57,8 +77,17 @@ export class InMemoryAuthDb implements AuthDb {
     tokenHash: string;
     purpose: AuthTokenPurpose;
     expiresAt: Date;
+    now: Date;
   }): Promise<void> {
-    this.tokens.push({ id: `token_${this.nextId++}`, consumedAt: null, ...input });
+    purgeStaleTokens(this.tokens, input.userId, input.purpose, input.now);
+    this.tokens.push({
+      id: `token_${this.nextId++}`,
+      userId: input.userId,
+      tokenHash: input.tokenHash,
+      purpose: input.purpose,
+      expiresAt: input.expiresAt,
+      consumedAt: null,
+    });
   }
 
   async rotateVerificationToken(input: {
@@ -76,6 +105,7 @@ export class InMemoryAuthDb implements AuthDb {
         t.consumedAt = input.now;
       }
     }
+    purgeStaleTokens(this.tokens, input.userId, 'EMAIL_VERIFY', input.now);
     this.tokens.push({
       id: `token_${this.nextId++}`,
       userId: input.userId,
@@ -107,6 +137,8 @@ export class InMemoryAuthDb implements AuthDb {
     // ...then apply everything — no mutation happens on the failure path.
     row.consumedAt = input.now;
     user.emailVerifiedAt = input.now;
+    // Purge last, mirroring the Prisma adapter's in-transaction ordering.
+    purgeStaleTokens(this.tokens, row.userId, 'EMAIL_VERIFY', input.now);
     return { userId: row.userId };
   }
 
@@ -132,6 +164,10 @@ export class InMemoryAuthDb implements AuthDb {
         t.consumedAt = input.now;
       }
     }
+    // Deliberately NO lazy purge here (P5-H): consumed reset rows must
+    // survive until the next issuance sweep — resetPassword keys redemption
+    // attempts (including replays) by the token owner's account, and purging
+    // here would drop those attempts into an unattributed per-token bucket.
     return { userId: row.userId };
   }
 

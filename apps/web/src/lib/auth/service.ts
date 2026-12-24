@@ -138,6 +138,7 @@ export async function registerUser(
     tokenHash: hashToken(rawToken),
     purpose: 'EMAIL_VERIFY',
     expiresAt: new Date(ctx.now.getTime() + EMAIL_VERIFY_TTL_MS),
+    now: ctx.now,
   });
 
   await ctx.db.recordConsent(user.id, registrationConsents(), ctx.now);
@@ -196,6 +197,7 @@ export async function requestPasswordReset(
       tokenHash: hashToken(rawToken),
       purpose: 'PASSWORD_RESET',
       expiresAt: new Date(ctx.now.getTime() + PASSWORD_RESET_TTL_MS),
+      now: ctx.now,
     });
     const resetUrl = `${ctx.origin}/reset-password?token=${encodeURIComponent(rawToken)}`;
     await ctx.mailer.send({ kind: 'reset', to: user.email, resetUrl });

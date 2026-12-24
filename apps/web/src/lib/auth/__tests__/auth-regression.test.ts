@@ -133,7 +133,9 @@ describe('review fix 2 — reset is one atomic transaction', () => {
     const user = (await db.findUserByEmail(EMAIL))!;
     expect(user.passwordHash).not.toBe('winner 11'); // stored as argon2id, not plaintext
     expect(await db.getSessionVersion(user.id)).toBe(1);
-    // The sibling token was consumed in the SAME transaction.
+    // The sibling token was consumed in the SAME transaction — and its row
+    // PERSISTS (P5-H purges consumed reset rows only at the next issuance,
+    // keeping replay attempts attributable to the account for rate limiting).
     const sibling = db.tokens.find((t) => t.tokenHash !== '' && t.purpose === 'PASSWORD_RESET' && t.consumedAt !== null);
     expect(sibling).toBeDefined();
     expect(await resetPassword({ token: t2, newPassword: 'loser 22', ip: '8.8.8.8' }, ctx)).toEqual({
@@ -156,7 +158,8 @@ describe('concurrent single-use tokens — exactly one consumer wins', () => {
     const outcomes = [a.ok, b.ok].sort();
     expect(outcomes).toEqual([false, true]); // exactly one winner
     expect((await db.findUserByEmail(EMAIL))?.emailVerifiedAt).not.toBeNull();
-    expect(db.tokens.filter((t) => t.purpose === 'EMAIL_VERIFY' && t.consumedAt !== null)).toHaveLength(1);
+    // The winner consumed the row and the same pass purged it (P5-H).
+    expect(db.tokens.filter((t) => t.purpose === 'EMAIL_VERIFY')).toHaveLength(0);
   });
 
   it('two concurrent resets with one token: one succeeds, one is rejected', async () => {
