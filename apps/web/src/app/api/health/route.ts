@@ -12,13 +12,20 @@ export const dynamic = 'force-dynamic';
 const PROBE_TIMEOUT_MS = 2_000;
 
 export async function GET(): Promise<Response> {
-  const probe = prisma.$queryRaw`SELECT 1`;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error('health probe timed out')), PROBE_TIMEOUT_MS);
-  });
 
   try {
+    // Initiation sits inside the try so a synchronous throw (broken client,
+    // bad tag evaluation) becomes the 503 path, not an unhandled 500.
+    const probe = prisma.$queryRaw`SELECT 1`;
+    // The probe can reject after the timeout already won the race; this
+    // no-op catch keeps that late rejection from surfacing as unhandled
+    // without changing the outcome the handler observes.
+    probe.catch(() => {});
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('health probe timed out')), PROBE_TIMEOUT_MS);
+    });
+
     await Promise.race([probe, timeout]);
     return Response.json({ status: 'ok' }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
   } catch {

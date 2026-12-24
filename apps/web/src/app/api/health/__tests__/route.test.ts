@@ -78,6 +78,49 @@ describe('GET /api/health', () => {
     expect(Object.keys(await unavailable.json())).toEqual(['status']);
   });
 
+  it('sets Cache-Control: no-store on the success response', async () => {
+    queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+
+    const response = await GET();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('sets Cache-Control: no-store on the unavailable response', async () => {
+    queryRaw.mockRejectedValue(new Error('db down'));
+
+    const response = await GET();
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('sets Cache-Control: no-store on the timed-out response', async () => {
+    vi.useFakeTimers();
+    queryRaw.mockReturnValue(new Promise(() => {})); // never settles
+
+    const responsePromise = GET();
+    await vi.advanceTimersByTimeAsync(2_000);
+    const response = await responsePromise;
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('returns 503 when initiating the probe throws synchronously', async () => {
+    // A broken Prisma client can throw before any promise exists; the probe
+    // contract routes even that into the 503 path, never an unhandled 500.
+    queryRaw.mockImplementation(() => {
+      throw new Error('client not initialized');
+    });
+
+    const response = await GET();
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ status: 'unavailable' });
+  });
+
   it('never leaks error text, stack, or DB detail into the body', async () => {
     const error = new Error(`connect ECONNREFUSED ${SECRET_SHAPE}`);
     error.stack = `stack with ${SECRET_SHAPE}`;
