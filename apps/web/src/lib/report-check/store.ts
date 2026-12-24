@@ -22,8 +22,10 @@ export interface ReportCheckStore {
   findLatest(profileId: string): Promise<StoredReportCheckRecord | null>;
   /**
    * Persist one findings payload on a USER_ENTERED profile. Latest-1
-   * retention: the insert prunes every older check for the profile inside
-   * the same transaction, so exactly one row survives.
+   * retention by check time: inside the same transaction the row with the
+   * GREATEST checkedAt survives (greatest id breaks ties), so a late
+   * write with an older checkedAt commits but never replaces a newer
+   * assessment. Exactly one row survives.
    */
   create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string>;
   /**
@@ -116,13 +118,25 @@ function parseStoredFinding(raw: unknown): StoredReportCheckPayload['findings'][
 }
 
 /**
- * Latest-1 retention: drop every other check for this profile so exactly one
- * row — the fresh insert — survives. checkedAt stays the ordering column;
- * when two checks share a checkedAt, the later-inserted row wins because the
- * insert itself is never pruned.
+ * Latest-1 retention, ordered by CHECK TIME: keep the row with the GREATEST
+ * checkedAt for this profile; when two rows share a checkedAt, the GREATEST
+ * id (the unique primary key) wins — a deterministic, stable tie-break.
+ * A delayed write carrying an OLDER checkedAt therefore still commits, but
+ * is itself pruned: it never replaces a newer assessment already on file.
+ *
+ * The survivor is selected INSIDE the caller's transaction — the insert is
+ * visible to the pruner's own read, and the per-profile row lock (below)
+ * guarantees no same-profile writer can commit between this read and the
+ * deleteMany, so the read/delete pair cannot straddle a competing write.
  */
-async function pruneOlderChecksTx(tx: Prisma.TransactionClient, profileId: string, keepId: string): Promise<unknown> {
-  return tx.reportCheck.deleteMany({ where: { profileId, id: { not: keepId } } });
+async function pruneOlderChecksTx(tx: Prisma.TransactionClient, profileId: string): Promise<unknown> {
+  const survivor = await tx.reportCheck.findFirst({
+    where: { profileId },
+    orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
+  if (!survivor) return { count: 0 };
+  return tx.reportCheck.deleteMany({ where: { profileId, id: { not: survivor.id } } });
 }
 
 /**
@@ -168,7 +182,9 @@ export class PrismaReportCheckStore implements ReportCheckStore {
         data: { profileId, checkedAt, findingsJson: payloadToPrisma(payload) },
         select: { id: true },
       });
-      await pruneOlderChecksTx(tx, profileId, created.id);
+      // The pruner re-selects the survivor by (checkedAt, id) — the fresh
+      // insert wins only when its checkedAt is the greatest.
+      await pruneOlderChecksTx(tx, profileId);
       return created.id;
     });
   }
@@ -186,11 +202,11 @@ export class PrismaReportCheckStore implements ReportCheckStore {
       });
       // A fork starts a fresh timeline (locked decision A4), so the pruner
       // has nothing to delete today — keeping the call makes the latest-1
-      // invariant structural on every insert path. Same for the profile-row
-      // lock: the fork has no concurrent writers today, and the lock keeps
-      // that true by construction rather than by convention.
+      // (greatest-checkedAt) invariant structural on every insert path. Same
+      // for the profile-row lock: the fork has no concurrent writers today,
+      // and the lock keeps that true by construction rather than by convention.
       await lockProfileRowTx(tx, forkId);
-      await pruneOlderChecksTx(tx, forkId, created.id);
+      await pruneOlderChecksTx(tx, forkId);
       return { forkId, checkId: created.id };
     });
   }

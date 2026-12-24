@@ -14,11 +14,18 @@ import type { ReportCheckFormInput } from '../../../schemas/report-check';
  * real PostgreSQL database and are skipped unless TEST_DATABASE_URL is set —
  * the plain unit suite never touches a database.
  *
- * Covered here, per the latest-1 retention decision:
+ * Covered here, per the latest-1 retention decision (greatest checkedAt
+ * survives; greatest id breaks equal-timestamp ties):
  * - three sequential checks leave exactly the latest one
  * - the surviving row is the newest by checkedAt with intact findingsJson
+ * - a delayed write with an OLDER checkedAt commits but never replaces
+ *   the newer assessment
+ * - equal checkedAt values settle deterministically on the greatest id
+ * - concurrent same-instant and concurrent out-of-order writes settle to
+ *   exactly one surviving row — never zero
  * - a forced mid-transaction failure leaves the previous check intact
  * - retention never crosses profiles (A's prune never deletes B's row)
+ * - forkAndCreate prunes only the fork, never the original profile
  * - ownership re-derivation still rejects a foreign profileId
  */
 
@@ -163,40 +170,127 @@ database('PostgreSQL integration — report-check latest-1 retention', () => {
 
     // Eight simultaneous writes to the SAME profile, all claiming the same
     // checkedAt instant (what concurrent service-layer calls look like).
-    // "Newest" is the last-inserted row — the store's documented tiebreak
-    // when checkedAt values collide. Without per-profile serialization this
-    // race can interleave two pruners and leave ZERO rows (each deleteMany
-    // removes the other's insert before its own lands last), or strand an
-    // older insert; the lock must make both impossible.
+    // With checkedAt values tied, the documented tie-break decides: the
+    // GREATEST id wins. Without per-profile serialization this race can
+    // interleave two pruners and leave ZERO rows (each pruner removes the
+    // other's insert before its own lands), or strand an arbitrary row;
+    // the lock must make both impossible.
     const WRITERS = 8;
     const sameInstant = new Date('2026-12-22T12:00:00Z');
-    const settled: number[] = [];
     const results = await Promise.all(
       Array.from({ length: WRITERS }, (_, i) =>
         store
-          .create(profileId, payloadWith(`RC-RACE-${String(i).padStart(3, '0')}`, `racing check ${i}`), sameInstant)
-          .then((id) => {
-            settled.push(i); // resolution order == commit completion order
-            return { i, id };
-          }),
+          .create(profileId, payloadWith(`RC-RACE-${String(i).padStart(3, '0')}`, `racing check ${i}`), sameInstant),
       ),
     );
-    expect(settled).toHaveLength(WRITERS);
+    expect(results).toHaveLength(WRITERS);
 
     const rows = await prisma.reportCheck.findMany({ where: { profileId } });
     expect(rows).toHaveLength(1); // exactly one survivor — never zero, never two
 
-    // The survivor is the check that committed LAST: the newest write, not
-    // an arbitrary or older one. The seed check never survives a race.
-    const lastCommitted = results[settled[settled.length - 1]!]!;
-    expect(rows[0]!.id).toBe(lastCommitted.id);
+    // The survivor follows the deterministic tie-break: the racing row with
+    // the GREATEST id — never the seeded older check, never an arbitrary one.
+    const tieWinnerId = results.slice().sort().at(-1)!;
+    expect(rows[0]!.id).toBe(tieWinnerId);
     expect(rows[0]!.id).not.toBe(previousId);
-    expect(parseStoredPayload(rows[0]!.findingsJson).findings[0]!.rule).toBe(`RC-RACE-${String(lastCommitted.i).padStart(3, '0')}`);
+    expect(parseStoredPayload(rows[0]!.findingsJson).findings[0]!.rule).toMatch(/^RC-RACE-/);
 
     // findLatest agrees: the one surviving row is the profile's latest check.
     const latest = await store.findLatest(profileId);
     expect(latest).toMatchObject({ id: rows[0]!.id, profileId });
   }, 30_000);
+
+  it('a delayed write with an OLDER checkedAt commits but never replaces the newer assessment', async () => {
+    const { profileId } = await seedProfile('retention-late');
+    const newerId = await store.create(profileId, payloadWith('RC-NEWER-001', 'newer check'), new Date('2026-12-22T12:00:00Z'));
+    // A delayed write lands AFTER a newer check already exists — its
+    // checkedAt is older than what is on file.
+    const lateId = await store.create(profileId, payloadWith('RC-LATE-001', 'delayed older check'), new Date('2026-12-22T09:00:00Z'));
+
+    expect(lateId).not.toBe(newerId); // the delayed write committed and returned an id...
+    const rows = await prisma.reportCheck.findMany({ where: { profileId } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.id).toBe(newerId); // ...but the newer-checkedAt row survived
+    expect(parseStoredPayload(rows[0]!.findingsJson).findings[0]!.rule).toBe('RC-NEWER-001');
+    expect(await store.findLatest(profileId)).toMatchObject({ id: newerId });
+  });
+
+  it('equal checkedAt values settle deterministically on the greatest id', async () => {
+    const { profileId } = await seedProfile('retention-tie');
+    const sameInstant = new Date('2026-12-22T12:00:00Z');
+    const idA = await store.create(profileId, payloadWith('RC-TIE-A', 'tie A'), sameInstant);
+    const idB = await store.create(profileId, payloadWith('RC-TIE-B', 'tie B'), sameInstant);
+    const idC = await store.create(profileId, payloadWith('RC-TIE-C', 'tie C'), sameInstant);
+
+    // Each prune keeps the greatest id present, so the final survivor is
+    // exactly the greatest id ever inserted — deterministic whatever the
+    // insertion order. (Seeding at the same instant also proves each write
+    // commits: no pruner saw zero rows.)
+    const tieWinnerId = [idA, idB, idC].slice().sort().at(-1)!;
+    const rows = await prisma.reportCheck.findMany({ where: { profileId } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.id).toBe(tieWinnerId);
+  });
+
+  it('concurrent OUT-OF-ORDER writes settle to the greatest checkedAt (ties: greatest id) — never zero', async () => {
+    const { profileId } = await seedProfile('concurrency-ooo');
+    const previousId = await store.create(profileId, payloadWith('RC-PREV-001', 'previous check'), new Date('2026-12-22T10:00:00Z'));
+
+    // Eight simultaneous writes with MIXED instants: even writers claim a
+    // NEWER instant, odd writers a delayed one OLDER than the seed check.
+    // Whatever the interleaving, exactly one row survives and it is the
+    // greatest (checkedAt, id) row ever committed.
+    const newerInstant = new Date('2026-12-22T12:00:00Z');
+    const delayedInstant = new Date('2026-12-22T09:00:00Z');
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        store.create(
+          profileId,
+          payloadWith(`RC-OOO-${String(i).padStart(3, '0')}`, `out-of-order check ${i}`),
+          i % 2 === 0 ? newerInstant : delayedInstant,
+        ),
+      ),
+    );
+
+    const rows = await prisma.reportCheck.findMany({ where: { profileId } });
+    expect(rows).toHaveLength(1); // never zero, never two
+
+    // Winner: the greatest checkedAt present (the newer instant), resolved
+    // by the greatest id within that instant — never the seed, never a
+    // delayed older write.
+    const winnerId = results
+      .map((id, i) => ({ id, instant: i % 2 === 0 ? newerInstant : delayedInstant }))
+      .filter(({ instant }) => instant.getTime() === newerInstant.getTime())
+      .map(({ id }) => id)
+      .sort()
+      .at(-1)!;
+    expect(rows[0]!.id).toBe(winnerId);
+    expect(rows[0]!.id).not.toBe(previousId);
+    expect(rows[0]!.checkedAt.getTime()).toBe(newerInstant.getTime());
+  }, 30_000);
+
+  it('forkAndCreate attaches the check to the fork only — the original keeps its newest check', async () => {
+    const { profileId } = await seedProfile('fork-isolation');
+    const originalId = await store.create(profileId, payloadWith('RC-ORIG-001', 'original check'), new Date('2026-12-22T12:00:00Z'));
+
+    const { forkId, checkId } = await store.forkAndCreate(
+      profileId,
+      payloadWith('RC-FORK-001', 'fork check'),
+      new Date('2026-12-22T13:00:00Z'),
+    );
+    expect(forkId).not.toBe(profileId);
+
+    // The original's latest check is untouched by the fork's insert+prune.
+    const originalRows = await prisma.reportCheck.findMany({ where: { profileId } });
+    expect(originalRows).toHaveLength(1);
+    expect(originalRows[0]!.id).toBe(originalId);
+
+    // The fork has exactly its own check — latest-1 retained on its own id.
+    const forkRows = await prisma.reportCheck.findMany({ where: { profileId: forkId } });
+    expect(forkRows).toHaveLength(1);
+    expect(forkRows[0]!.id).toBe(checkId);
+    expect(parseStoredPayload(forkRows[0]!.findingsJson).findings[0]!.rule).toBe('RC-FORK-001');
+  });
 
   it('concurrent writes to DIFFERENT profiles never interfere — both profiles keep their own check', async () => {
     const a = await seedProfile('concurrency-b');
