@@ -57,12 +57,28 @@ export default async function ProgressPage() {
           {isDemo ? (
             <>
               <DemoBanner />
-              <section className={styles.card} aria-labelledby="demo-progress-heading">
-                <h2 id="demo-progress-heading">No timeline for the sample profile</h2>
-                <p>
-                  Progress snapshots are recorded only on your own profile. Editing the sample
-                  creates your own copy, and that copy starts with a fresh timeline.
+              {timeline.state === 'ready' ? (
+                // The seeded sample's backdated snapshot history — the same
+                // timeline component a real profile gets. Snapshots here were
+                // written by the seeder through the ordinary capture store;
+                // interactive capture still never writes on a DEMO profile.
+                <TimelineView model={timeline} />
+              ) : (
+                <section className={styles.card} aria-labelledby="demo-progress-heading">
+                  <h2 id="demo-progress-heading">No timeline for the sample profile</h2>
+                  <p>
+                    Progress snapshots are recorded only on your own profile. Editing the sample
+                    creates your own copy, and that copy starts with a fresh timeline.
+                  </p>
+                </section>
+              )}
+              <section className={styles.card} aria-labelledby="demo-checkin-heading">
+                <h2 id="demo-checkin-heading">Payment check-in</h2>
+                <p className={styles.muted}>
+                  Paid an EMI or card bill? Recording one on the sample creates your own copy —
+                  the sample itself is never modified.
                 </p>
+                <PaymentForm accounts={accountOptions} />
               </section>
             </>
           ) : (
