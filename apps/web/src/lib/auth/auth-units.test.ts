@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { hashPassword, verifyPassword } from './password';
 import { EMAIL_VERIFY_TTL_MS, PASSWORD_RESET_TTL_MS, generateRawToken, hashToken } from './tokens';
 import { RateLimiter, slidingWindowAllow } from './rate-limit';
@@ -35,6 +35,38 @@ describe('argon2id passwords', () => {
 
   it('treats a malformed stored hash as a failed verification, not a crash', async () => {
     expect(await verifyPassword('not-a-hash', 'anything 1')).toBe(false);
+  });
+
+  it('logs the malformed-hash failure through the structured logger — never the raw hash or error object', async () => {
+    // A stored value shaped like a real argon2id hash whose fields carry
+    // secret-looking content: if any of it reached the log line, the raw-hash
+    // assertion below would fail.
+    const storedHash =
+      '$argon2id$v=19$m=19456,t=2,p=1$SECRETSALT$SECRETHASHVALUE';
+    const lines: string[] = [];
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    try {
+      expect(await verifyPassword(storedHash, 'anything 1')).toBe(false);
+    } finally {
+      write.mockRestore();
+    }
+
+    expect(lines).toHaveLength(1);
+    const line = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
+    expect(line.event).toBe('password_verify_malformed_hash');
+    expect(line.level).toBe('error');
+    const emitted = JSON.stringify(line);
+    // The raw stored hash and its secret-bearing fields never appear...
+    expect(emitted).not.toContain(storedHash);
+    expect(emitted).not.toContain('SECRETSALT');
+    expect(emitted).not.toContain('SECRETHASHVALUE');
+    // ...and neither does the password under verification.
+    expect(emitted).not.toContain('anything 1');
+    // Only the safe error surface is emitted — no stack, no raw object.
+    expect(line.error).toEqual({ name: expect.any(String), message: expect.any(String) });
   });
 });
 

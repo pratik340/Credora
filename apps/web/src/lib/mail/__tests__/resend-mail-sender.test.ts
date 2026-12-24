@@ -43,6 +43,19 @@ function requestBody(calls: FetchCall[]): Record<string, unknown> {
   return JSON.parse(call.init.body) as Record<string, unknown>;
 }
 
+/**
+ * Capture stdout while `run` executes — the adapter's dispatch event goes
+ * through the structured logger (JSON lines to stdout), not raw console.
+ */
+function captureStdout(run: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  return run().finally(() => write.mockRestore()).then(() => lines);
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -130,29 +143,46 @@ describe('ResendMailSender failure semantics', () => {
   });
 
   it('never logs the token-bearing link, even on success', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const { impl } = okFetch();
     const sender = new ResendMailSender({ ...VALID_CONFIG, fetchImpl: impl });
 
-    await sender.send(senders({ kind: 'verify', to: 'pavan@credora.example' }));
-    await sender.send(senders({ kind: 'reset', to: 'pavan@credora.example' }));
+    const output = await captureStdout(async () => {
+      await sender.send(senders({ kind: 'verify', to: 'pavan@credora.example' }));
+      await sender.send(senders({ kind: 'reset', to: 'pavan@credora.example' }));
+    });
 
-    const output = log.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(output).not.toContain('SECRET-TOKEN');
-    expect(output).toContain('dispatched via Resend');
+    expect(output.join('\n')).not.toContain('SECRET-TOKEN');
+    expect(output.join('\n')).toContain('mail_dispatched_via_resend');
   });
 
   it('never logs the recipient email address on successful delivery', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const { impl } = okFetch();
     const sender = new ResendMailSender({ ...VALID_CONFIG, fetchImpl: impl });
 
-    await sender.send(senders({ kind: 'verify', to: 'pavan@credora.example' }));
+    const output = await captureStdout(async () => {
+      await sender.send(senders({ kind: 'verify', to: 'pavan@credora.example' }));
+    });
 
-    const output = log.mock.calls.map((call) => String(call[0])).join('\n');
-    expect(output).not.toContain('pavan@credora.example');
-    expect(output).not.toContain('credora.example');
-    expect(output).not.toContain(VERIFY_URL);
+    const text = output.join('\n');
+    expect(text).not.toContain('pavan@credora.example');
+    expect(text).not.toContain('credora.example');
+    expect(text).not.toContain(VERIFY_URL);
+  });
+
+  it('emits a valid JSON-lines dispatch event carrying the label only', async () => {
+    const { impl } = okFetch();
+    const sender = new ResendMailSender({ ...VALID_CONFIG, fetchImpl: impl });
+
+    const output = await captureStdout(async () => {
+      await sender.send(senders({ kind: 'verify', to: 'pavan@credora.example' }));
+    });
+
+    expect(output).toHaveLength(1);
+    const event = JSON.parse(output[0] ?? '') as Record<string, unknown>;
+    expect(event.event).toBe('mail_dispatched_via_resend');
+    expect(event.level).toBe('info');
+    expect(event.label).toBe('verify');
+    expect(JSON.stringify(event)).not.toContain('SECRET-TOKEN');
   });
 });
 

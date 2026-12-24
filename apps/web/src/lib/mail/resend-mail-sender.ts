@@ -18,6 +18,7 @@ import {
   type MailSender,
   type OutgoingMail,
 } from './mail-sender';
+import { logEvent } from '../logging/logger';
 
 /** Minimal fetch shape we depend on — injectable for tests. */
 export type FetchLike = (url: string, init: {
@@ -135,9 +136,9 @@ export class ResendMailSender implements MailSender {
       // Status only — never the response body, which can echo mail content.
       throw new MailDeliveryError('PROVIDER', `provider returned HTTP ${response.status}`);
     }
-    // Redacted success line: mail kind and delivery status only — no
+    // Redacted success event: mail kind and delivery status only — no
     // recipient address, no token-bearing URL, no key, no response body.
     const label = mail.kind === 'already-registered' ? 'already-registered' : mail.kind;
-    console.log(`[mail:${label}] dispatched via Resend`);
+    logEvent('mail_dispatched_via_resend', { label });
   }
 }

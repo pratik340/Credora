@@ -87,7 +87,13 @@ describe('deleteAllMyData', () => {
   });
 
   it('logs only non-identifying counts on success (no id, no email)', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    // The deletion event goes through the structured logger (JSON lines on
+    // stdout), so the assertion captures stdout and parses the event line.
+    const lines: string[] = [];
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
     const counts: DeletionCounts = {
       payments: 3,
       actionItems: 1,
@@ -102,11 +108,17 @@ describe('deleteAllMyData', () => {
     };
     const db = fakeDb({ deleteUserTree: vi.fn().mockResolvedValue(counts) });
     await deleteAllMyData(db, { userId: 'user_1', password: 'correct-password-1' });
+    write.mockRestore();
 
-    expect(info).toHaveBeenCalledTimes(1);
-    const [event, payload] = info.mock.calls[0] as unknown as [string, Record<string, unknown>];
-    expect(event).toBe('dpdp_data_deletion_completed');
-    expect(Object.values(payload).every((value) => typeof value === 'number')).toBe(true);
+    expect(lines).toHaveLength(1);
+    const event = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
+    expect(event.event).toBe('dpdp_data_deletion_completed');
+    expect(event.level).toBe('info');
+    const payload = event as unknown as Record<string, unknown>;
+    const values = Object.entries(payload)
+      .filter(([key]) => !['ts', 'level', 'event'].includes(key))
+      .map(([, value]) => value);
+    expect(values.every((value) => typeof value === 'number')).toBe(true);
     expect(JSON.stringify(payload)).not.toContain('user_1');
   });
 });
