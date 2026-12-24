@@ -20,7 +20,13 @@ import type { StoredReportCheckPayload, StoredReportCheckRecord } from './types'
 export interface ReportCheckStore {
   /** The profile's most recent check, any age. */
   findLatest(profileId: string): Promise<StoredReportCheckRecord | null>;
-  /** Persist one findings payload on a USER_ENTERED profile. */
+  /**
+   * Persist one findings payload on a USER_ENTERED profile. Latest-1
+   * retention by check time: inside the same transaction the row with the
+   * GREATEST checkedAt survives (greatest id breaks ties), so a late
+   * write with an older checkedAt commits but never replaces a newer
+   * assessment. Exactly one row survives.
+   */
   create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string>;
   /**
    * DEMO-firewall write: fork the profile tree and attach the findings to the
@@ -111,6 +117,43 @@ function parseStoredFinding(raw: unknown): StoredReportCheckPayload['findings'][
   };
 }
 
+/**
+ * Latest-1 retention, ordered by CHECK TIME: keep the row with the GREATEST
+ * checkedAt for this profile; when two rows share a checkedAt, the GREATEST
+ * id (the unique primary key) wins — a deterministic, stable tie-break.
+ * A delayed write carrying an OLDER checkedAt therefore still commits, but
+ * is itself pruned: it never replaces a newer assessment already on file.
+ *
+ * The survivor is selected INSIDE the caller's transaction — the insert is
+ * visible to the pruner's own read, and the per-profile row lock (below)
+ * guarantees no same-profile writer can commit between this read and the
+ * deleteMany, so the read/delete pair cannot straddle a competing write.
+ */
+async function pruneOlderChecksTx(tx: Prisma.TransactionClient, profileId: string): Promise<unknown> {
+  const survivor = await tx.reportCheck.findFirst({
+    where: { profileId },
+    orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
+  if (!survivor) return { count: 0 };
+  return tx.reportCheck.deleteMany({ where: { profileId, id: { not: survivor.id } } });
+}
+
+/**
+ * Per-profile serialization for the insert-and-prune pair. The pruner's
+ * deleteMany must observe every concurrently committed check for the profile,
+ * or two interleaved transactions could each prune the other's row and leave
+ * ZERO rows — silently losing findings. Locking the profile row for the life
+ * of the transaction serializes same-profile writes (READ COMMITTED: a
+ * second writer blocks on the lock, then its prune sees the first writer's
+ * committed insert); different profiles lock different rows and never
+ * interfere. Matches the rotateVerificationToken precedent in auth-db.ts —
+ * parameterized tagged-template SQL only, the id never enters the query text.
+ */
+async function lockProfileRowTx(tx: Prisma.TransactionClient, profileId: string): Promise<void> {
+  await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "CreditProfile" WHERE id = ${profileId} FOR UPDATE`;
+}
+
 export class PrismaReportCheckStore implements ReportCheckStore {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -129,11 +172,21 @@ export class PrismaReportCheckStore implements ReportCheckStore {
   }
 
   async create(profileId: string, payload: StoredReportCheckPayload, checkedAt: Date): Promise<string> {
-    const created = await this.prisma.reportCheck.create({
-      data: { profileId, checkedAt, findingsJson: payloadToPrisma(payload) },
-      select: { id: true },
+    // Lock, insert, prune in ONE transaction: a partial state (new check
+    // plus stale history) is impossible — either both land or neither does.
+    // The profile-row lock serializes concurrent same-profile writes so the
+    // pruner can never miss a check that lands between insert and prune.
+    return this.prisma.$transaction(async (tx) => {
+      await lockProfileRowTx(tx, profileId);
+      const created = await tx.reportCheck.create({
+        data: { profileId, checkedAt, findingsJson: payloadToPrisma(payload) },
+        select: { id: true },
+      });
+      // The pruner re-selects the survivor by (checkedAt, id) — the fresh
+      // insert wins only when its checkedAt is the greatest.
+      await pruneOlderChecksTx(tx, profileId);
+      return created.id;
     });
-    return created.id;
   }
 
   async forkAndCreate(
@@ -147,6 +200,13 @@ export class PrismaReportCheckStore implements ReportCheckStore {
         data: { profileId: forkId, checkedAt, findingsJson: payloadToPrisma(payload) },
         select: { id: true },
       });
+      // A fork starts a fresh timeline (locked decision A4), so the pruner
+      // has nothing to delete today — keeping the call makes the latest-1
+      // (greatest-checkedAt) invariant structural on every insert path. Same
+      // for the profile-row lock: the fork has no concurrent writers today,
+      // and the lock keeps that true by construction rather than by convention.
+      await lockProfileRowTx(tx, forkId);
+      await pruneOlderChecksTx(tx, forkId);
       return { forkId, checkId: created.id };
     });
   }
