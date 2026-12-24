@@ -85,7 +85,6 @@ function seedPlan(profileId: string, status: PlanRow['status'], items: Partial<P
       expectedImpact: 'seeded impact',
       rationale: 'seeded rationale',
       status: 'PENDING',
-      doneAt: null,
       resolvedAt: null,
       payDownPaise: null,
       ruleId: 'ACT-001',
@@ -304,7 +303,6 @@ describe('transitionItem — lifecycle and timestamps', () => {
     const resolved = (await store.findActivePlan(profile.id))!.items.find((item) => item.id === overdueItem.id)!;
     expect(resolved.status).toBe('DONE');
     expect(resolved.resolvedAt?.getTime()).toBe(now.getTime());
-    expect(resolved.doneAt).toBeNull(); // doneAt is no longer written
   });
 
   it('completes the plan when no PENDING item remains', async () => {

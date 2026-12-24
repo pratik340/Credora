@@ -44,7 +44,6 @@ describe('toPlanSectionProps', () => {
           expectedImpact: 'high leverage',
           rationale: 'utilization is high',
           status: 'PENDING',
-          doneAt: null,
           resolvedAt: null,
           payDownPaise: 15_000_000n, // ₹1,50,000
           ruleId: 'ACT-002',
@@ -57,7 +56,6 @@ describe('toPlanSectionProps', () => {
           expectedImpact: 'highest leverage',
           rationale: 'overdue exists',
           status: 'PENDING',
-          doneAt: null,
           resolvedAt: null,
           payDownPaise: null,
           ruleId: 'ACT-001',

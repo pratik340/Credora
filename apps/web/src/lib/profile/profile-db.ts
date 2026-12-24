@@ -310,7 +310,6 @@ export async function forkProfileTreeTx(
               expectedImpact: item.expectedImpact,
               rationale: item.rationale,
               status: item.status,
-              doneAt: item.doneAt,
               resolvedAt: item.resolvedAt,
               payDownPaise: item.payDownPaise,
               ruleId: item.ruleId,

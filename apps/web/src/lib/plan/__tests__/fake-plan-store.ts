@@ -255,7 +255,6 @@ export class InMemoryPlanStore implements PlanStore {
         expectedImpact: item.expectedImpact,
         rationale: item.rationale,
         status: 'PENDING',
-        doneAt: null,
         resolvedAt: null,
         payDownPaise: item.payDownPaise,
         ruleId: item.ruleId,

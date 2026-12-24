@@ -196,11 +196,6 @@ model ActionItem {
   expectedImpact String // leverage wording — NEVER a promised score delta
   rationale     String // the deterministic rule, in plain language
   status        ItemStatus // PENDING | DONE | SKIPPED
-  // doneAt is superseded by resolvedAt (the single resolution timestamp for
-  // DONE and SKIPPED alike) and is never written by P3a code. Kept until the
-  // P3a review decides its removal — dropping it was outside the approved
-  // migration scope.
-  doneAt        DateTime?
   resolvedAt    DateTime? // when the item was resolved (DONE or SKIPPED)
   payDownPaise  BigInt? // exact paise pay-down when kind = REDUCE_UTILIZATION
   ruleId        String? // engine trace rule that produced this item (e.g. ACT-002)
