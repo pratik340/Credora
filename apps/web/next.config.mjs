@@ -14,6 +14,16 @@ const nextConfig = {
   // @node-rs/argon2 ships a native .node binary — keep it out of the server
   // bundle and load it as a server-side require.
   serverExternalPackages: ['@node-rs/argon2'],
+  // The client-side error boundary (src/app/error.tsx) must render the support
+  // link when SUPPORT_CONTACT_URL is configured. Next.js exposes ONLY
+  // NEXT_PUBLIC_* vars to client bundles by default (verified empirically:
+  // without this mapping the value never reaches the client chunks, so the
+  // link could never appear). This build-time mapping inlines the value into
+  // the client bundle; the server-side contract in lib/support.ts is
+  // unchanged. It is a public contact destination — safe to expose.
+  env: {
+    SUPPORT_CONTACT_URL: process.env.SUPPORT_CONTACT_URL,
+  },
   // Next 16 removed experimental.instrumentationHook: src/instrumentation.ts
   // is the stable boot hook now (Node runtime only; validates critical env
   // vars at server start). No flag needed.
