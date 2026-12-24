@@ -36,8 +36,15 @@ export default tseslint.config(
     },
   },
   {
-    // Tests may use console directly (spying, debugging output).
-    files: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'src/**/__tests__/**'],
+    // Tests may use console directly (spying, debugging output). E2E
+    // scripts (fixture seeder, isolation gate) run standalone outside the
+    // app process — console is their only output channel.
+    files: [
+      'src/**/*.test.ts',
+      'src/**/*.test.tsx',
+      'src/**/__tests__/**',
+      'e2e/**',
+    ],
     rules: {
       'no-console': 'off',
     },
