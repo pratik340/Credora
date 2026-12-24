@@ -123,22 +123,58 @@ function sanitizeMessage(raw: string): string {
  * Deeply redact an arbitrary fields object: sensitive keys are dropped,
  * string values get in-value scrubbing. Returns a new object —
  * the input is never mutated.
+ *
+ * Crash-safe by contract: BigInt values, circular references, depth
+ * overflow, and properties whose getter throws all degrade to safe
+ * placeholders instead of taking down the caller. Logging must never
+ * become the crash.
  */
 export function redact(fields: LogFields): LogFields {
+  return redactObject(fields, new WeakSet<object>(), 0);
+}
+
+/** Beyond this nesting depth a value is replaced, not recursed into. */
+const MAX_REDACT_DEPTH = 10;
+
+function redactObject(fields: LogFields, seen: WeakSet<object>, depth: number): LogFields {
   const output: LogFields = {};
-  for (const [key, value] of Object.entries(fields)) {
+  let keys: string[];
+  try {
+    // Object.keys reads only enumerable own keys — it does not invoke getters,
+    // so each property value is read (and can fail) in isolation below.
+    keys = Object.keys(fields);
+  } catch {
+    return { unloggable: true };
+  }
+  for (const key of keys) {
     if (isSensitiveKey(key)) continue;
-    output[key] = redactValue(value);
+    let value: unknown;
+    try {
+      value = (fields as Record<string, unknown>)[key];
+    } catch {
+      // A throwing getter is redacted, not propagated.
+      output[key] = '[unloggable]';
+      continue;
+    }
+    output[key] = redactValue(value, seen, depth);
   }
   return output;
 }
 
-function redactValue(value: unknown): unknown {
+function redactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
   if (typeof value === 'string') return redactText(scrubUrlQuery(value));
-  if (Array.isArray(value)) return value.map(redactValue);
+  // BigInt has no JSON representation and would crash JSON.stringify.
+  if (typeof value === 'bigint') return value.toString();
+  if (Array.isArray(value)) {
+    if (seen.has(value) || depth >= MAX_REDACT_DEPTH) return '[unloggable]';
+    seen.add(value);
+    return value.map((item) => redactValue(item, seen, depth + 1));
+  }
   if (value instanceof Date) return value.toISOString();
   if (value !== null && typeof value === 'object') {
-    return redact(value as LogFields);
+    if (seen.has(value) || depth >= MAX_REDACT_DEPTH) return '[unloggable]';
+    seen.add(value);
+    return redactObject(value as LogFields, seen, depth + 1);
   }
   return value;
 }
@@ -169,7 +205,9 @@ export function toSafeError(error: unknown): SafeErrorShape {
     const safeDigest =
       typeof digest === 'string' && SAFE_DIGEST_PATTERN.test(digest) ? digest : undefined;
     return {
-      name: error.name,
+      // Error.name is attacker-influenceable in places (subclass names,
+      // message-bearing names) — it gets the same redaction as the message.
+      name: redactText(error.name),
       message: sanitizeMessage(error.message),
       ...(safeDigest !== undefined ? { digest: safeDigest } : {}),
     };
@@ -196,7 +234,15 @@ function emit(level: Level, event: string, fields?: LogFields): void {
     event,
     ...(fields ? redact(fields) : {}),
   };
-  process.stdout.write(`${JSON.stringify(line)}\n`);
+  // Belt and braces: redact() is crash-safe, but emit() must never throw
+  // regardless — a failed line degrades to a marker, never an exception.
+  let json: string;
+  try {
+    json = JSON.stringify(line);
+  } catch {
+    json = JSON.stringify({ ts: line.ts, level, event, fields: '[unloggable]' });
+  }
+  process.stdout.write(`${json}\n`);
 }
 
 /** Structured event line: `logEvent('dpdp_data_deletion_completed', counts)`. */

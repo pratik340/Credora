@@ -84,6 +84,40 @@ describe('redact()', () => {
     redact(input);
     expect(input.link).toBe('https://credora.test/x?token=SECRET');
   });
+
+  it('serializes BigInt values without crashing', () => {
+    const out = redact({ count: BigInt(42) });
+    expect(out.count).toBe('42');
+    expect(() => JSON.stringify(out)).not.toThrow();
+  });
+
+  it('survives circular references without crashing', () => {
+    const circular: Record<string, unknown> = { label: 'ok' };
+    circular.self = circular;
+    const out = redact({ circular });
+    expect(() => JSON.stringify(out)).not.toThrow();
+    expect((out.circular as Record<string, unknown>).label).toBe('ok');
+    expect((out.circular as Record<string, unknown>).self).toBe('[unloggable]');
+  });
+
+  it('redacts a property whose getter throws instead of propagating the throw', () => {
+    const hostile = {
+      get bad(): string {
+        throw new Error('getter boom');
+      },
+      fine: 'kept',
+    };
+    const out = redact({ hostile });
+    expect((out.hostile as Record<string, unknown>).bad).toBe('[unloggable]');
+    expect((out.hostile as Record<string, unknown>).fine).toBe('kept');
+  });
+
+  it('replaces values beyond the maximum nesting depth', () => {
+    let node: Record<string, unknown> = { leaf: 'value' };
+    for (let i = 0; i < 15; i++) node = { child: node };
+    const out = redact({ deep: node });
+    expect(JSON.stringify(out)).toContain('[unloggable]');
+  });
 });
 
 describe('toSafeError()', () => {
@@ -168,6 +202,15 @@ describe('toSafeError()', () => {
       name: 'NonError',
       message: 'connect failed: password=[redacted]',
     });
+  });
+
+  it('redacts secrets embedded in the error NAME, not just the message', () => {
+    const error = new Error('boom');
+    error.name = 'leak password=hunter2 pavan@credora.example';
+    const safe = toSafeError(error);
+    expect(safe.name).not.toContain('hunter2');
+    expect(safe.name).not.toContain('pavan@credora.example');
+    expect(safe.name).toContain('password=');
   });
 });
 
