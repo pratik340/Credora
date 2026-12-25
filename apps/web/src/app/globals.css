@@ -1,3 +1,53 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens (Tailwind v4 @theme) — the single source of truth for the
+ * redesigned visual system. The brand scale is anchored on the app's
+ * original accent #1a5fb4 so existing plain-CSS surfaces and the redesigned
+ * Tailwind surfaces stay visually compatible during the gradual migration.
+ * Semantic colors mirror the existing alert palette (success/error/info).
+ */
+@theme {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --color-brand-50: #eaf1fb;
+  --color-brand-100: #d3e2f5;
+  --color-brand-200: #a8c7ea;
+  --color-brand-300: #7aabdf;
+  --color-brand-400: #4c8fd4;
+  --color-brand-500: #1a5fb4;
+  --color-brand-600: #164c90;
+  --color-brand-700: #113d73;
+  --color-brand-800: #0d2e57;
+  --color-brand-900: #081f3b;
+
+  --color-ink-900: #141a24;
+  --color-ink-700: #2f3a4a;
+  --color-ink-600: #4a5666;
+  --color-ink-500: #6b7686;
+  --color-ink-400: #9aa3b0;
+
+  --color-surface: #ffffff;
+  --color-surface-muted: #f6f8fb;
+  --color-surface-border: #e3e8ef;
+
+  --color-success-bg: #e8f5e9;
+  --color-success-border: #a5d6a7;
+  --color-success-text: #1b5e20;
+  --color-danger-bg: #fdecea;
+  --color-danger-border: #f5c6cb;
+  --color-danger-text: #a4262c;
+  --color-info-bg: #eef3fb;
+  --color-info-border: #bcd0f0;
+  --color-info-text: #1a3c6e;
+
+  --radius-card: 12px;
+  --radius-control: 8px;
+
+  --shadow-card: 0 1px 2px rgb(20 26 36 / 0.05), 0 4px 12px rgb(20 26 36 / 0.06);
+  --shadow-panel: 0 8px 30px rgb(20 26 36 / 0.18);
+}
+
 *,
 *::before,
 *::after {

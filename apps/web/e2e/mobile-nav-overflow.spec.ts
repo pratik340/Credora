@@ -1,40 +1,37 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /**
- * Mobile navigation overflow regression (Phase 7).
+ * Mobile navigation overflow regression (Phase 7) — updated for the
+ * frontend-refresh navigation.
  *
- * Phase 6 fixed a defect where the authenticated nav (`.app-nav`, a
- * non-wrapping flex row) forced the page horizontally scrollable on narrow
- * viewports (scrollWidth 737px at a 375px viewport). The fix wraps the nav
- * via `flex-wrap: wrap` in globals.css. This spec guards the regression:
+ * Phase 6 fixed a defect where the authenticated nav forced the page
+ * horizontally scrollable on narrow viewports. The frontend redesign
+ * replaced the wrapped link row with: inline destinations at lg+ and an
+ * accessible disclosure drawer below lg (menu button → panel of links,
+ * Escape closes). This spec guards the same invariants against the new
+ * structure:
  *
  * - at every supported breakpoint the page must never scroll horizontally
- *   (document.documentElement.scrollWidth <= clientWidth);
- * - every nav link must remain visible and have a usable (nonzero) box;
+ *   (document.documentElement.scrollWidth <= clientWidth) — including while
+ *   the mobile drawer is open;
+ * - every navigation destination (now including Home) must be reachable and
+ *   visible: inline on desktop/tablet, inside the opened drawer on mobile;
  * - a nav link must still navigate at the narrowest width, with aria-current
- *   moving to the visited page (keyboard-independent, mouse-driven here —
- *   the keyboard journey is owned by keyboard-smoke.spec.ts);
- * - at desktop width the nav must still fit on ONE row (nav scrollWidth
- *   within its own client box), preserving the pre-fix desktop layout.
+ *   moving to the visited page (mouse-driven here — the keyboard journey is
+ *   owned by keyboard-smoke.spec.ts);
+ * - the Sign out control must remain visible and usable at every width (it
+ *   lives in the header beside the nav, outside the drawer);
+ * - at desktop width the nav must still fit on ONE row.
  *
  * Authentication: every test starts from the session saved by the `setup`
  * project (e2e/auth.setup.ts) — one real form sign-in for the whole suite.
- * The suite must NOT sign in per test: the login rate limiter allows
- * 5 attempts per 15 minutes per IP and consumes budget on every attempt,
- * so six serial per-test sign-ins were deterministically rejected in CI.
  * Each test still asserts the authenticated shell renders, so a dead
  * session fails loudly rather than passing trivially.
- *
- * Infrastructure reuses the existing fail-closed E2E path unchanged: the
- * playwright.config.ts webServer gates, migrates, and seeds the designated
- * DISPOSABLE database (E2E_DATABASE_URL — no fallback to DATABASE_URL) and
- * serves the production build; the fixture user comes from
- * e2e/fixtures/create-verified-user.ts. No new dependencies, no external
- * services.
  */
 
-/** All authenticated nav links (AppNav.tsx NAV_LINKS + the session control). */
+/** All navigation destinations (AppNav.tsx NAV_LINKS). */
 const NAV_LINK_LABELS = [
+  'Home',
   'Dashboard',
   'Profile',
   'Accounts & enquiries',
@@ -52,14 +49,28 @@ const VIEWPORTS = [
   { width: 1440, height: 900 },
 ] as const;
 
+/** Below lg (1024px) the destinations live in the drawer: eight destinations
+ * plus the session control cannot fit one row at md — measured 840px at a
+ * 768px viewport before this threshold moved up. */
+function isMobileWidth(width: number): boolean {
+  return width < 1024;
+}
+
 /**
- * Enter the authenticated app via the saved session and prove it is live:
- * the nav must render. Returns the nav for the caller's assertions.
+ * Enter the authenticated app via the saved session and prove it is live.
+ * On mobile widths the drawer is opened so its links are visible; on
+ * desktop/tablet the links render inline. Returns the main nav locator.
  */
-async function openAuthenticated(page: Page): Promise<Locator> {
+async function openAuthenticated(page: Page, width: number) {
   await page.goto('/dashboard');
-  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
-  return page.getByRole('navigation', { name: 'Main' });
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  await expect(nav).toBeVisible();
+
+  if (isMobileWidth(width)) {
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
+  }
+  return nav;
 }
 
 /** The page must not scroll horizontally. Returns the measured numbers so a failure names them. */
@@ -78,12 +89,13 @@ async function expectNoHorizontalOverflow(page: Page): Promise<{ scrollWidth: nu
 for (const { width, height } of VIEWPORTS) {
   test(`authenticated nav has no horizontal overflow at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    const nav = await openAuthenticated(page);
+    const nav = await openAuthenticated(page, width);
 
-    // The page itself must never scroll horizontally.
+    // The page itself must never scroll horizontally — including while the
+    // mobile drawer is open.
     await expectNoHorizontalOverflow(page);
 
-    // Every nav link must be visible with a usable (nonzero) box.
+    // Every nav destination must be visible with a usable (nonzero) box.
     for (const label of NAV_LINK_LABELS) {
       const link = nav.getByRole('link', { name: label });
       await expect(link, `${label} link visible at ${width}px`).toBeVisible();
@@ -93,8 +105,9 @@ for (const { width, height } of VIEWPORTS) {
       expect(box!.height, `${label} link height at ${width}px`).toBeGreaterThan(0);
     }
 
-    // The session control (Sign out button) must stay visible and usable too.
-    const signOut = nav.getByRole('button', { name: 'Sign out' });
+    // The session control (Sign out button) must stay visible and usable too —
+    // it sits in the header beside the nav at every width.
+    const signOut = page.getByRole('button', { name: 'Sign out' });
     await expect(signOut, `Sign out visible at ${width}px`).toBeVisible();
     const signOutBox = await signOut.boundingBox();
     expect(signOutBox, `Sign out has a rendered box at ${width}px`).not.toBeNull();
@@ -117,16 +130,21 @@ for (const { width, height } of VIEWPORTS) {
   });
 }
 
-test('nav link is usable at 375px: clicking Progress navigates and moves aria-current', async ({ page }) => {
+test('nav link is usable at 375px: opening the drawer, clicking Progress navigates and moves aria-current', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  const nav = await openAuthenticated(page);
+  const nav = await openAuthenticated(page, 375);
 
   await nav.getByRole('link', { name: 'Progress' }).click();
   await page.waitForURL('**/progress');
 
+  // The drawer closes on navigation; reopen it to inspect the active state.
+  await page.getByRole('button', { name: 'Menu' }).click();
+
   const progressLink = nav.getByRole('link', { name: 'Progress' });
   await expect(progressLink).toHaveAttribute('aria-current', 'page');
-  await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+  // Scope to the drawer panel: the hidden desktop list also carries the
+  // current link in the DOM, so the document-wide count is 2 by design.
+  await expect(nav.locator('#mobile-nav-panel [aria-current="page"]')).toHaveCount(1);
 
   // Navigation after the click must still not introduce horizontal scroll.
   await expectNoHorizontalOverflow(page);

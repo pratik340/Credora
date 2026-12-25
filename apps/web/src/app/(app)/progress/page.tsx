@@ -10,7 +10,6 @@ import { DemoBanner } from '@/components/dashboard/DemoBanner';
 import { PaymentForm } from '@/components/app/PaymentForm';
 import { TimelineView } from '@/components/progress/TimelineView';
 import { SupportContact } from '@/components/legal/SupportContact';
-import styles from '@/components/progress/progress.module.css';
 
 /**
  * The P4 progress tracker — server-rendered snapshot timeline plus the manual
@@ -24,6 +23,13 @@ import styles from '@/components/progress/progress.module.css';
  * pattern as the dashboard): redirect() throws a control-flow signal that
  * must never be caught.
  */
+
+const CARD_CLASSES = 'rounded-card border border-surface-border bg-surface p-5 shadow-card sm:p-6';
+const H2_CLASSES = 'mb-2 mt-0 text-lg font-semibold tracking-tight text-ink-900';
+const MUTED_CLASSES = 'text-sm leading-relaxed text-ink-600';
+const CTA_CLASSES =
+  'mt-2 inline-block rounded-control border border-surface-border bg-surface px-4 py-2 font-semibold text-brand-600 shadow-card transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500';
+
 export default async function ProgressPage() {
   const session = await getServerSession(authOptions);
   if (!session?.user.id) redirect('/login');
@@ -33,13 +39,15 @@ export default async function ProgressPage() {
     const profile = await new PrismaProfileStore(prisma).findCurrentProfile(session.user.id);
     if (!profile) {
       content = (
-        <section className={styles.card} aria-labelledby="no-profile-heading">
-          <h2 id="no-profile-heading">No profile to track</h2>
-          <p>
+        <section className={`${CARD_CLASSES} max-w-2xl`} aria-labelledby="no-profile-heading">
+          <h2 id="no-profile-heading" className={H2_CLASSES}>
+            No profile to track
+          </h2>
+          <p className={MUTED_CLASSES}>
             Progress tracking follows your credit profile. Create one first, and Credora will start
             recording a snapshot (at most one per day) each time you open your dashboard.
           </p>
-          <a className="link-button" href="/profile/new">
+          <a className={CTA_CLASSES} href="/profile/new">
             Create your profile
           </a>
         </section>
@@ -64,17 +72,21 @@ export default async function ProgressPage() {
                 // interactive capture still never writes on a DEMO profile.
                 <TimelineView model={timeline} />
               ) : (
-                <section className={styles.card} aria-labelledby="demo-progress-heading">
-                  <h2 id="demo-progress-heading">No timeline for the sample profile</h2>
-                  <p>
+                <section className={CARD_CLASSES} aria-labelledby="demo-progress-heading">
+                  <h2 id="demo-progress-heading" className={H2_CLASSES}>
+                    No timeline for the sample profile
+                  </h2>
+                  <p className={MUTED_CLASSES}>
                     Progress snapshots are recorded only on your own profile. Editing the sample
                     creates your own copy, and that copy starts with a fresh timeline.
                   </p>
                 </section>
               )}
-              <section className={styles.card} aria-labelledby="demo-checkin-heading">
-                <h2 id="demo-checkin-heading">Payment check-in</h2>
-                <p className={styles.muted}>
+              <section className={CARD_CLASSES} aria-labelledby="demo-checkin-heading">
+                <h2 id="demo-checkin-heading" className={H2_CLASSES}>
+                  Payment check-in
+                </h2>
+                <p className={MUTED_CLASSES}>
                   Paid an EMI or card bill? Recording one on the sample creates your own copy —
                   the sample itself is never modified.
                 </p>
@@ -84,9 +96,11 @@ export default async function ProgressPage() {
           ) : (
             <>
               <TimelineView model={timeline} />
-              <section className={styles.checkinCard} aria-labelledby="checkin-heading">
-                <h2 id="checkin-heading">Payment check-in</h2>
-                <p className={styles.muted}>
+              <section className={CARD_CLASSES} aria-labelledby="checkin-heading">
+                <h2 id="checkin-heading" className={H2_CLASSES}>
+                  Payment check-in
+                </h2>
+                <p className={MUTED_CLASSES}>
                   Paid an EMI or card bill? Record it here. Recorded payments feed straight into
                   your next dashboard analysis — the tracker never invents history on your behalf.
                 </p>
@@ -99,29 +113,34 @@ export default async function ProgressPage() {
     }
   } catch {
     content = (
-      <section className={styles.card} aria-labelledby="error-heading" role="alert">
-        <h2 id="error-heading">We could not load your progress</h2>
-        <p>Something went wrong on our side while reading your snapshot history.</p>
+      <section className={`${CARD_CLASSES} max-w-2xl`} aria-labelledby="error-heading" role="alert">
+        <h2 id="error-heading" className={H2_CLASSES}>
+          We could not load your progress
+        </h2>
+        <p className={MUTED_CLASSES}>Something went wrong on our side while reading your snapshot history.</p>
         <p>
-          <a className="link-button" href="/progress">
+          <a className={CTA_CLASSES} href="/progress">
             Try again
           </a>
         </p>
-        <p className={styles.muted}>
-          If this keeps happening, please <SupportContact className={styles.supportLink} />.
+        <p className={`mt-3 ${MUTED_CLASSES}`}>
+          If this keeps happening, please{' '}
+          <SupportContact className="text-brand-700 underline-offset-2 hover:underline" />.
         </p>
       </section>
     );
   }
 
   return (
-    <div>
-      <h1>Progress</h1>
-      <p>
-        How your Credora Profile Strength and utilization have moved over time, from snapshots
-        taken when you open your dashboard. Numbers scored under different rule sets are shown
-        separately and never compared as one series.
-      </p>
+    <div className="space-y-6">
+      <header className="max-w-2xl">
+        <h1 className="mt-0 text-2xl font-bold tracking-tight text-ink-900">Progress</h1>
+        <p className="mt-2 text-sm leading-relaxed text-ink-600">
+          How your Credora Profile Strength and utilization have moved over time, from snapshots
+          taken when you open your dashboard. Numbers scored under different rule sets are shown
+          separately and never compared as one series.
+        </p>
+      </header>
       {content}
     </div>
   );

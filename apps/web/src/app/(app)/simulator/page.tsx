@@ -8,7 +8,6 @@ import { toEngineInput } from '@/lib/profile/engine-input';
 import { serializeEngineInput } from '@/lib/simulator/view';
 import { SimulatorPanel } from '@/components/simulator/SimulatorPanel';
 import { DemoBanner } from '@/components/dashboard/DemoBanner';
-import dashboardStyles from '@/components/dashboard/dashboard.module.css';
 
 /**
  * The what-if simulator — fully server-rendered shell. The authenticated
@@ -17,6 +16,10 @@ import dashboardStyles from '@/components/dashboard/dashboard.module.css';
  * The simulation writes nothing anywhere: there is no action boundary here
  * because nothing mutates.
  */
+
+const CTA_CLASSES =
+  'mt-2 inline-block rounded-control bg-brand-500 px-4 py-2 font-semibold text-surface transition-colors hover:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500';
+
 export default async function SimulatorPage() {
   const session = await getServerSession(authOptions);
   if (!session?.user.id) redirect('/login');
@@ -26,10 +29,17 @@ export default async function SimulatorPage() {
     const profile = await new PrismaProfileStore(prisma).findCurrentProfile(session.user.id);
     if (!profile) {
       view = (
-        <section className={dashboardStyles.card}>
-          <h2>Nothing to simulate yet</h2>
-          <p>The simulator works on your credit card and BNPL balances — create a profile first.</p>
-          <Link className={dashboardStyles.cta} href="/profile/new">
+        <section
+          className="max-w-2xl rounded-card border border-surface-border bg-surface p-5 shadow-card sm:p-6"
+          aria-labelledby="simulator-empty-heading"
+        >
+          <h2 id="simulator-empty-heading" className="mb-2 mt-0 text-lg font-semibold tracking-tight text-ink-900">
+            Nothing to simulate yet
+          </h2>
+          <p className="text-sm leading-relaxed text-ink-600">
+            The simulator works on your credit card and BNPL balances — create a profile first.
+          </p>
+          <Link className={CTA_CLASSES} href="/profile/new">
             Create your profile
           </Link>
         </section>
@@ -50,11 +60,19 @@ export default async function SimulatorPage() {
     }
   } catch {
     view = (
-      <section className={dashboardStyles.card} role="alert">
-        <h2>We could not load the simulator</h2>
-        <p>Something went wrong on our side while reading your profile.</p>
+      <section
+        className="max-w-2xl rounded-card border border-surface-border bg-surface p-5 shadow-card sm:p-6"
+        aria-labelledby="simulator-error-heading"
+        role="alert"
+      >
+        <h2 id="simulator-error-heading" className="mb-2 mt-0 text-lg font-semibold tracking-tight text-ink-900">
+          We could not load the simulator
+        </h2>
+        <p className="text-sm leading-relaxed text-ink-600">
+          Something went wrong on our side while reading your profile.
+        </p>
         <p>
-          <Link className={dashboardStyles.cta} href="/simulator">
+          <Link className={CTA_CLASSES} href="/simulator">
             Try again
           </Link>
         </p>

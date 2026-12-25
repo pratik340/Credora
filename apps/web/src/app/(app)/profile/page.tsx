@@ -5,12 +5,11 @@ import { prisma } from '@/lib/db';
 import { PrismaProfileStore } from '@/lib/profile/profile-db';
 import { formatInr } from '@/lib/profile/format';
 import { ProfileForm } from '@/components/app/ProfileForm';
-import { DemoBanner } from '@/components/dashboard/DemoBanner';
 
 /**
  * Edit the current profile's basics. On a DEMO profile the save forks a
- * USER_ENTERED copy (locked decision); the banner and the fork note make that
- * visible before the user commits.
+ * USER_ENTERED copy (locked decision); ProfileForm shows the banner and fork
+ * note next to the save action it applies to.
  */
 export default async function ProfilePage() {
   const session = await getServerSession(authOptions);
@@ -20,26 +19,34 @@ export default async function ProfilePage() {
   if (!profile) redirect('/profile/new');
 
   return (
-    <section className="card-plain" aria-labelledby="profile-heading">
-      <h1 id="profile-heading">Your profile</h1>
-      {profile.source === 'DEMO' ? (
-        <>
-          <DemoBanner />
-          <p className="field-hint">
-            This is a sample profile. Saving changes creates your own copy — the sample stays
-            unchanged.
-          </p>
-        </>
-      ) : null}
-      <dl className="profile-summary">
-        <dt>Monthly income</dt>
-        <dd>{profile.monthlyIncomePaise === null ? 'Not entered' : formatInr(profile.monthlyIncomePaise)}</dd>
-        <dt>Credit file</dt>
-        <dd>{profile.isThinFile ? 'Thin file (under six months of history)' : 'Established'}</dd>
-        <dt>Accounts</dt>
-        <dd>{profile.accounts.length}</dd>
-        <dt>Hard enquiries</dt>
-        <dd>{profile.enquiries.length}</dd>
+    <section
+      className="rounded-card border border-surface-border bg-surface p-5 shadow-card sm:p-6"
+      aria-labelledby="profile-heading"
+    >
+      <h1 id="profile-heading" className="mt-0 text-2xl font-bold tracking-tight text-ink-900">
+        Your profile
+      </h1>
+      <dl className="my-5 grid grid-cols-1 gap-3 rounded-control bg-surface-muted p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        <div>
+          <dt className="font-semibold text-ink-700">Monthly income</dt>
+          <dd className="m-0 mt-0.5 text-ink-900">
+            {profile.monthlyIncomePaise === null ? 'Not entered' : formatInr(profile.monthlyIncomePaise)}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink-700">Credit file</dt>
+          <dd className="m-0 mt-0.5 text-ink-900">
+            {profile.isThinFile ? 'Thin file (under six months of history)' : 'Established'}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink-700">Accounts</dt>
+          <dd className="m-0 mt-0.5 text-ink-900">{profile.accounts.length}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink-700">Hard enquiries</dt>
+          <dd className="m-0 mt-0.5 text-ink-900">{profile.enquiries.length}</dd>
+        </div>
       </dl>
       <ProfileForm
         mode="edit"

@@ -8,7 +8,24 @@ import { SelectField } from '@/components/app/SelectField';
 import { reportCheckInputSchema } from '@/schemas/report-check';
 import type { ProfileActionResult } from '@/lib/profile/action-result';
 import { runReportCheckAction } from '@/actions/report-check';
-import styles from './report-check.module.css';
+
+/*
+ * Batch 2 restyle: the module-CSS classes became Tailwind utilities on the
+ * shared tokens. All state, validation, and submit behavior is unchanged —
+ * including the deliberate non-blocking of inconsistent values, which the
+ * engine's RC-* findings exist to flag.
+ */
+
+const FORM_CLASSES = 'flex flex-col gap-5';
+const ROW_CLASSES =
+  'relative m-0 flex flex-col gap-1 rounded-control border border-surface-border bg-surface-muted p-4';
+const ROW_GROUP_CLASSES =
+  'm-0 flex flex-col gap-1 rounded-control border border-surface-border bg-surface p-4';
+const LEGEND_CLASSES = 'px-2 font-semibold text-ink-900';
+const REMOVE_ROW_CLASSES =
+  'absolute right-2 top-2 cursor-pointer rounded border border-surface-border bg-surface px-2.5 py-0.5 text-xs text-ink-700 transition-colors hover:border-ink-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500';
+const ADD_ROW_CLASSES =
+  'self-start cursor-pointer rounded-control border border-ink-400 bg-surface px-3.5 py-1.5 text-sm font-medium text-ink-700 transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-60';
 
 /**
  * Structured report-data entry (locked decision A6: no file upload). Rows are
@@ -92,9 +109,9 @@ function AccountRowFields({
   onRemove: () => void;
 }) {
   return (
-    <fieldset className={styles.row} disabled={disabled}>
-      <legend>Account {row.id}</legend>
-      <button type="button" className={styles.removeRow} onClick={onRemove} aria-label={`Remove account ${row.id}`}>
+    <fieldset className={ROW_CLASSES} disabled={disabled}>
+      <legend className={LEGEND_CLASSES}>Account {row.id}</legend>
+      <button type="button" className={REMOVE_ROW_CLASSES} onClick={onRemove} aria-label={`Remove account ${row.id}`}>
         Remove
       </button>
       <SelectField
@@ -179,9 +196,9 @@ function PaymentRowFields({
   onRemove: () => void;
 }) {
   return (
-    <fieldset className={styles.row} disabled={disabled}>
-      <legend>Payment</legend>
-      <button type="button" className={styles.removeRow} onClick={onRemove} aria-label="Remove this payment entry">
+    <fieldset className={ROW_CLASSES} disabled={disabled}>
+      <legend className={LEGEND_CLASSES}>Payment</legend>
+      <button type="button" className={REMOVE_ROW_CLASSES} onClick={onRemove} aria-label="Remove this payment entry">
         Remove
       </button>
       <SelectField
@@ -310,7 +327,7 @@ export function ReportCheckForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className={styles.form}>
+    <form onSubmit={handleSubmit} noValidate className={FORM_CLASSES}>
       {outcome ? (
         outcome.ok ? (
           <Alert variant="success">{outcome.message}</Alert>
@@ -319,7 +336,7 @@ export function ReportCheckForm() {
         )
       ) : null}
       {errors.length > 0 ? (
-        <div role="alert" className={styles.validationSummary}>
+        <div role="alert" className="rounded-control border border-[#f59e0b] bg-[#fffbeb] p-3.5">
           <p>Please fix these before checking:</p>
           <ul>
             {errors.map((error) => (
@@ -329,8 +346,8 @@ export function ReportCheckForm() {
         </div>
       ) : null}
 
-      <fieldset className={styles.row} disabled={isPending}>
-        <legend>Personal details</legend>
+      <fieldset className={ROW_CLASSES} disabled={isPending}>
+        <legend className={LEGEND_CLASSES}>Personal details</legend>
         <p className="field-hint">
           Compare the report against your own records — both sides are asked for because Credora
           stores neither.
@@ -377,8 +394,8 @@ export function ReportCheckForm() {
         />
       </fieldset>
 
-      <fieldset className={styles.rowGroup} disabled={isPending}>
-        <legend>Accounts</legend>
+      <fieldset className={ROW_GROUP_CLASSES} disabled={isPending}>
+        <legend className={LEGEND_CLASSES}>Accounts</legend>
         <p className="field-hint">Add each credit line exactly as the downloaded report shows it.</p>
         {accounts.map((account) => (
           <AccountRowFields
@@ -391,7 +408,7 @@ export function ReportCheckForm() {
         ))}
         <button
           type="button"
-          className={styles.addRow}
+          className={ADD_ROW_CLASSES}
           onClick={() => setAccounts((rows) => [...rows, newAccountRow(rows)])}
           disabled={isPending}
         >
@@ -399,8 +416,8 @@ export function ReportCheckForm() {
         </button>
       </fieldset>
 
-      <fieldset className={styles.rowGroup} disabled={isPending}>
-        <legend>Payment history highlights</legend>
+      <fieldset className={ROW_GROUP_CLASSES} disabled={isPending}>
+        <legend className={LEGEND_CLASSES}>Payment history highlights</legend>
         <p className="field-hint">
           Add the payments worth checking — especially anything shown as late or missed.
         </p>
@@ -414,7 +431,7 @@ export function ReportCheckForm() {
             onRemove={() => setPayments((rows) => rows.filter((row) => row.key !== payment.key))}
           />
         ))}
-        <button type="button" className={styles.addRow} onClick={addPayment} disabled={isPending || accounts.length === 0}>
+        <button type="button" className={ADD_ROW_CLASSES} onClick={addPayment} disabled={isPending || accounts.length === 0}>
           Add a payment
         </button>
         {accounts.length === 0 ? (

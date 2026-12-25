@@ -9,14 +9,18 @@ import AppNav from '@/components/app/AppNav';
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions);
   return (
-    <div>
+    <div className="min-h-screen bg-surface-muted text-ink-900">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
-      <header className="app-header">
+      <header className="border-b border-surface-border bg-surface">
         <AppNav signedIn={Boolean(session)} />
       </header>
-      <main id="main-content" className="app-main" tabIndex={-1}>
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-6xl px-4 py-6 focus:outline-none sm:px-6"
+        tabIndex={-1}
+      >
         {children}
       </main>
     </div>
