@@ -14,8 +14,13 @@ export default async function NewProfilePage() {
   if (profile) redirect('/profile');
 
   return (
-    <section className="card-plain" aria-labelledby="new-profile-heading">
-      <h1 id="new-profile-heading">Create your credit profile</h1>
+    <section
+      className="mx-auto max-w-2xl rounded-card border border-surface-border bg-surface p-5 shadow-card sm:p-6"
+      aria-labelledby="new-profile-heading"
+    >
+      <h1 id="new-profile-heading" className="mt-0 text-2xl font-bold tracking-tight text-ink-900">
+        Create your credit profile
+      </h1>
       <p className="field-hint">
         Enter what you know from your credit report — accounts, payments, and enquiries come next.
         Credora never fetches your data from anywhere.
