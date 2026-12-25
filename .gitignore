@@ -161,3 +161,5 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+# Saved authenticated session from the e2e setup project (apps/web/e2e/auth.setup.ts)
+apps/web/e2e/.auth/

@@ -48,7 +48,30 @@ export default defineConfig({
     navigationTimeout: 120_000,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+
+  projects: [
+    {
+      // Signs in once and saves the authenticated session (see auth.setup.ts
+      // for why the suite must not sign in per test: the login rate limiter
+      // allows 5 attempts per 15 min per IP, and the serial suite previously
+      // performed 6 sign-ins — the 6th was deterministically rejected in CI).
+      name: 'setup',
+      testMatch: /auth\.setup\.ts/,
+      use: { browserName: 'chromium' },
+    },
+    {
+      name: 'chromium',
+      testIgnore: /auth\.setup\.ts/,
+      // Every test starts with the saved authenticated session; the setup
+      // project must run first (dependencies below).
+      use: {
+        browserName: 'chromium',
+        storageState: path.join(__dirname, 'e2e', '.auth', 'user.json'),
+      },
+      dependencies: ['setup'],
+    },
+  ],
+
   webServer: {
     // One command so `npm run test:e2e` is self-contained once the database
     // is reachable: validate → migrate → fixture user → build → serve. The
