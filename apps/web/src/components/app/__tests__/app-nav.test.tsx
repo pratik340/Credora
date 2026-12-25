@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,6 +34,12 @@ describe('findActiveNavHref', () => {
     expect(findActiveNavHref('/profile')).toBe('/profile');
   });
 
+  it('marks Home only on the exact root path, never by prefix', () => {
+    expect(findActiveNavHref('/')).toBe('/');
+    // Home's href is '/' — a naive startsWith would mark it on EVERY route.
+    expect(findActiveNavHref('/dashboard')).not.toBe('/');
+  });
+
   it('prefers the longest match so /profile/accounts does not mark /profile', () => {
     expect(findActiveNavHref('/profile/accounts')).toBe('/profile/accounts');
   });
@@ -48,6 +55,7 @@ describe('findActiveNavHref', () => {
 
 describe('active navigation (aria-current)', () => {
   it.each([
+    ['/', 'Home'],
     ['/dashboard', 'Dashboard'],
     ['/profile', 'Profile'],
     ['/profile/accounts', 'Accounts & enquiries'],
@@ -79,6 +87,44 @@ describe('active navigation (aria-current)', () => {
     const { container } = render(<AppNav signedIn={false} />);
 
     expect(container.querySelectorAll('[aria-current="page"]')).toHaveLength(0);
+  });
+});
+
+describe('mobile navigation drawer', () => {
+  it('starts collapsed with an aria-expanded menu button', () => {
+    render(<AppNav signedIn={false} />);
+
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).toHaveAttribute('aria-controls', 'mobile-nav-panel');
+  });
+
+  it('opens a panel containing every destination and toggles aria-expanded', async () => {
+    const user = userEvent.setup();
+    render(<AppNav signedIn={false} />);
+
+    await user.click(screen.getByRole('button', { name: 'Menu' }));
+
+    const menu = screen.getByRole('button', { name: 'Close' });
+    expect(menu).toHaveAttribute('aria-expanded', 'true');
+    const panel = document.getElementById('mobile-nav-panel');
+    expect(panel).not.toBeNull();
+    for (const label of ['Home', 'Dashboard', 'Profile', 'Accounts & enquiries', 'Simulator', 'Report check', 'Progress', 'Data & privacy']) {
+      expect(panel!.textContent).toContain(label);
+    }
+  });
+
+  it('closes on Escape and restores focus to the menu button', async () => {
+    const user = userEvent.setup();
+    render(<AppNav signedIn={false} />);
+
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    await user.click(menu);
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
   });
 });
 

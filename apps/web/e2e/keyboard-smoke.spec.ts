@@ -75,6 +75,22 @@ async function focusNavLink(page: Page, label: string): Promise<FocusInfo> {
   throw new Error(`Nav link "${label}" not reached within 40 tabs`);
 }
 
+
+/**
+ * Walk focus (Tab only) until the focused control matches the expected
+ * label. The count between page load and any target is content-dependent
+ * (a skip link, a full nav, and hero CTAs can all precede it), so the walk
+ * is bounded, not counted.
+ */
+async function focusByLabel(page: Page, expected: { text: string; tag?: string }): Promise<FocusInfo> {
+  for (let tabs = 0; tabs < 40; tabs += 1) {
+    const info = await focused(page);
+    if (info.text === expected.text && (!expected.tag || info.tag === expected.tag)) return info;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`Control "${expected.text}" not reached within 40 tabs`);
+}
+
 test('keyboard-only journey: tab order, sign in, skip link, active nav', async ({ page }) => {
   await test.step('login page: sane tab order through the form', async () => {
     await page.goto('/login');
@@ -121,7 +137,9 @@ test('keyboard-only journey: tab order, sign in, skip link, active nav', async (
     await page.keyboard.press('Enter');
 
     await page.waitForURL('**/');
-    await tabTo(page, { tag: 'a', text: 'Open your dashboard' });
+    // The redesigned home page carries a skip link and a full nav before the
+    // hero CTA, so walk focus to the CTA rather than counting one Tab.
+    await focusByLabel(page, { text: 'Open your dashboard', tag: 'a' });
     await page.keyboard.press('Enter');
     await page.waitForURL('**/dashboard');
   });
