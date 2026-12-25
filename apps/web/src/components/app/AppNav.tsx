@@ -87,18 +87,28 @@ export default function AppNav({ signedIn }: { signedIn: boolean }) {
   );
 
   return (
-    <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:max-w-none lg:px-10">
       <Link
         href="/dashboard"
-        className="rounded-control text-lg font-bold tracking-tight text-ink-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+        className="flex items-center gap-2.5 rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
       >
-        Credora
+        {/* Decorative mark (aria-hidden) + wordmark: the link's accessible
+            name stays "Credora" for AT and the role-based tests. */}
+        <span
+          aria-hidden="true"
+          className="flex h-9 w-9 items-center justify-center rounded-card bg-brand-500 text-lg font-extrabold text-white shadow-card"
+        >
+          C
+        </span>
+        <span className="text-xl font-extrabold tracking-tight text-brand-500">Credora</span>
       </Link>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 lg:flex-1 lg:justify-end lg:gap-8">
         <nav aria-label="Main" className="flex items-center">
-          {/* Desktop: destinations inline. */}
-          <ul className="hidden list-none items-center gap-1 lg:flex">
+          {/* Desktop: destinations inline, centered in the space between the
+              brand and the session control so wide viewports distribute the
+              links instead of clustering them in the middle. */}
+          <ul className="hidden list-none items-center gap-1 lg:flex lg:flex-1 lg:justify-center lg:gap-1.5">
             {NAV_LINKS.map((link) => (
               <li key={link.href}>
                 <Link
