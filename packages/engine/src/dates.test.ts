@@ -4,7 +4,7 @@
  * for full ISO timestamps.
  */
 import { describe, expect, it } from 'vitest';
-import { daysBetween, monthsBetween, parseIsoDate } from './dates.js';
+import { daysBetween, monthsBetween, parseIsoDate } from './dates';
 
 describe('parseIsoDate — strict date-only calendar validation', () => {
   it('rejects impossible calendar dates instead of normalizing them', () => {

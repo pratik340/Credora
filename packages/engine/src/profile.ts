@@ -11,18 +11,18 @@
  * This is Credora's own transparent heuristic. It is NOT a bureau score,
  * never rendered on the 300–900 scale, and never converted to or from one.
  */
-import { enquiries } from './enquiries.js';
-import { monthsBetween } from './dates.js';
-import { mixAge } from './mix-age.js';
-import { paymentHistory } from './payment-history.js';
-import { ENGINE_VERSION, type EngineRules } from './rules.js';
-import { utilization } from './utilization.js';
+import { enquiries } from './enquiries';
+import { monthsBetween } from './dates';
+import { mixAge } from './mix-age';
+import { paymentHistory } from './payment-history';
+import { ENGINE_VERSION, type EngineRules } from './rules';
+import { utilization } from './utilization';
 import type {
   AccountInput,
   EnquiryInput,
   PaymentInput,
   TraceEntry,
-} from './types.js';
+} from './types';
 
 export type FactorKey = 'PAYMENT_HISTORY' | 'UTILIZATION' | 'MIX_AGE' | 'ENQUIRIES';
 

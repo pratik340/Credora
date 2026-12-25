@@ -14,9 +14,9 @@
  * Accounts with no openedOn are excluded from age and surfaced as a
  * data-quality finding.
  */
-import { monthsBetween } from './dates.js';
-import type { EngineRules } from './rules.js';
-import type { AccountInput, AccountType, TraceEntry } from './types.js';
+import { monthsBetween } from './dates';
+import type { EngineRules } from './rules';
+import type { AccountInput, AccountType, TraceEntry } from './types';
 
 export type CreditKind = 'REVOLVING' | 'INSTALLMENT' | 'OTHER';
 

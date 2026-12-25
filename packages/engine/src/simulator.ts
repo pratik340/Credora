@@ -6,15 +6,15 @@
  * "simulation — not a prediction" (bureau score movement may differ).
  * Current-state factors only; no time simulation in the MVP.
  */
-import { analyzeProfile } from './profile.js';
-import type { EngineRules } from './rules.js';
-import { utilization } from './utilization.js';
+import { analyzeProfile } from './profile';
+import type { EngineRules } from './rules';
+import { utilization } from './utilization';
 import type {
   AccountInput,
   EnquiryInput,
   PaymentInput,
   TraceEntry,
-} from './types.js';
+} from './types';
 
 export interface SimulatorScenario {
   /**

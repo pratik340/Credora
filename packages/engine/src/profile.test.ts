@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES, ENGINE_VERSION } from './rules.js';
-import { analyzeProfile } from './profile.js';
-import type { AccountInput, EnquiryInput, PaymentInput } from './types.js';
+import { DEFAULT_RULES, ENGINE_VERSION } from './rules';
+import { analyzeProfile } from './profile';
+import type { AccountInput, EnquiryInput, PaymentInput } from './types';
 
 const AS_OF = '2026-12-21';
 const rules = DEFAULT_RULES;

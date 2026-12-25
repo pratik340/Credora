@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES } from './rules.js';
-import { enquiries, groupRateShopping } from './enquiries.js';
-import type { EnquiryInput } from './types.js';
+import { DEFAULT_RULES } from './rules';
+import { enquiries, groupRateShopping } from './enquiries';
+import type { EnquiryInput } from './types';
 
 const AS_OF = '2026-12-21';
 const rules = DEFAULT_RULES;

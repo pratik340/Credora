@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES } from './rules.js';
-import { actionPlan } from './actions.js';
-import { enquiries } from './enquiries.js';
-import type { AccountInput, EnquiryInput, OverdueObligationInput } from './types.js';
+import { DEFAULT_RULES } from './rules';
+import { actionPlan } from './actions';
+import { enquiries } from './enquiries';
+import type { AccountInput, EnquiryInput, OverdueObligationInput } from './types';
 
 const AS_OF = '2026-12-21';
 const rules = DEFAULT_RULES;

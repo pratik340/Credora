@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RATIO_SCALE, safeRatio } from './safe-ratio.js';
+import { RATIO_SCALE, safeRatio } from './safe-ratio';
 
 describe('safeRatio (blueprint rev 3, §1/§7)', () => {
   it('computes exact ratios for ordinary amounts', () => {

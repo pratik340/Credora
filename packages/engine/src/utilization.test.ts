@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES } from './rules.js';
-import { utilization } from './utilization.js';
-import type { AccountInput } from './types.js';
+import { DEFAULT_RULES } from './rules';
+import { utilization } from './utilization';
+import type { AccountInput } from './types';
 
 const account = (overrides: Partial<AccountInput> = {}): AccountInput => ({
   id: 'card-1',

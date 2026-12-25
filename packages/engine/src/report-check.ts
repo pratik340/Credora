@@ -11,9 +11,9 @@
  * Same input ⇒ same findings in the same order, forever. No clock, no
  * randomness, no side effects, no mutation of the caller's input.
  */
-import { parseIsoDate } from './dates.js';
-import { ENGINE_VERSION, type EngineRules } from './rules.js';
-import type { AccountStatus, AccountType, PaymentStatus, TraceEntry } from './types.js';
+import { parseIsoDate } from './dates';
+import { ENGINE_VERSION, type EngineRules } from './rules';
+import type { AccountStatus, AccountType, PaymentStatus, TraceEntry } from './types';
 
 /** Rule IDs in the RC-xxx namespace — stable identifiers, never renumbered. */
 export type ReportFindingRule =

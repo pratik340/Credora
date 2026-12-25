@@ -17,10 +17,10 @@
  ("this is the highest-leverage factor on your profile"), never a promised
  * score delta.
  */
-import type { EngineRules } from './rules.js';
-import { safeRatio } from './safe-ratio.js';
-import { validatedRevolvingAccounts } from './utilization.js';
-import type { AccountInput, OverdueObligationInput, TraceEntry } from './types.js';
+import type { EngineRules } from './rules';
+import { safeRatio } from './safe-ratio';
+import { validatedRevolvingAccounts } from './utilization';
+import type { AccountInput, OverdueObligationInput, TraceEntry } from './types';
 
 export type ActionKind =
   | 'REDUCE_UTILIZATION'

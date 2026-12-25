@@ -4,8 +4,8 @@
  * (blueprint determinism contract, same shape as golden.test.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { reportCheck } from './report-check.js';
-import { DEFAULT_RULES, ENGINE_VERSION } from './rules.js';
+import { reportCheck } from './report-check';
+import { DEFAULT_RULES, ENGINE_VERSION } from './rules';
 import type {
   ReportAccountInput,
   ReportCheckInput,
@@ -14,7 +14,7 @@ import type {
   ReportFindingLocator,
   ReportFindingRule,
   ReportPaymentInput,
-} from './report-check.js';
+} from './report-check';
 
 const account = (overrides: Partial<ReportAccountInput> = {}): ReportAccountInput => ({
   id: 'acc-1',

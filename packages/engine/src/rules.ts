@@ -7,7 +7,7 @@
  * alters a golden output must bump ENGINE_VERSION and update the snapshot
  * tests deliberately.
  */
-import type { PaymentStatus } from './types.js';
+import type { PaymentStatus } from './types';
 
 /** Pins which rule set produced an output. Bump on any behavioral rule change. */
 export const ENGINE_VERSION = '1.0.0-p1';

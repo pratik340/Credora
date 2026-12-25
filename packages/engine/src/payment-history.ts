@@ -13,9 +13,9 @@
  *  - Zero payments in the window ⇒ the factor is EXCLUDED (weight
  *    renormalized), never scored 0 or 1.
  */
-import { monthsBetween } from './dates.js';
-import type { EngineRules } from './rules.js';
-import type { AccountInput, PaymentInput, TraceEntry } from './types.js';
+import { monthsBetween } from './dates';
+import type { EngineRules } from './rules';
+import type { AccountInput, PaymentInput, TraceEntry } from './types';
 
 export interface PaymentHistoryResult {
   /** 0..1, or null when the factor is excluded (no payments in the window). */

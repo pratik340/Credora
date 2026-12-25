@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES } from './rules.js';
-import { mixAge, creditKindOf } from './mix-age.js';
-import type { AccountInput } from './types.js';
+import { DEFAULT_RULES } from './rules';
+import { mixAge, creditKindOf } from './mix-age';
+import type { AccountInput } from './types';
 
 const AS_OF = '2026-12-21';
 const rules = DEFAULT_RULES;

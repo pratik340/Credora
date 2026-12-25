@@ -37,9 +37,9 @@ export function rupeesToPaise(rupees: bigint, paisePart = 0n): Paise {
   return rupees * 100n + paisePart;
 }
 
-export { safeRatio, RATIO_SCALE } from './safe-ratio.js';
-export { parseIsoDate, monthsBetween, daysBetween } from './dates.js';
-export { DEFAULT_RULES, ENGINE_VERSION, type EngineRules } from './rules.js';
+export { safeRatio, RATIO_SCALE } from './safe-ratio';
+export { parseIsoDate, monthsBetween, daysBetween } from './dates';
+export { DEFAULT_RULES, ENGINE_VERSION, type EngineRules } from './rules';
 export type {
   AccountType,
   AccountStatus,
@@ -50,7 +50,7 @@ export type {
   EnquiryPurpose,
   EnquiryInput,
   TraceEntry,
-} from './types.js';
+} from './types';
 export {
   utilization,
   utilBand,
@@ -58,23 +58,23 @@ export {
   type UtilizationBand,
   type UtilizationFinding,
   type UtilizationResult,
-} from './utilization.js';
+} from './utilization';
 export {
   paymentHistory,
   type PaymentHistoryResult,
-} from './payment-history.js';
+} from './payment-history';
 export {
   enquiries,
   groupRateShopping,
   type EnquiriesResult,
   type ShoppingEvent,
-} from './enquiries.js';
+} from './enquiries';
 export {
   mixAge,
   creditKindOf,
   type CreditKind,
   type MixAgeResult,
-} from './mix-age.js';
+} from './mix-age';
 export {
   analyzeProfile,
   type FactorKey,
@@ -82,18 +82,18 @@ export {
   type ScoreBand,
   type ProfileInput,
   type ProfileAnalysis,
-} from './profile.js';
+} from './profile';
 export {
   actionPlan,
   type ActionKind,
   type ActionItem,
   type ActionPlanResult,
-} from './actions.js';
+} from './actions';
 export {
   simulateUtilization,
   type SimulatorScenario,
   type SimulatorResult,
-} from './simulator.js';
+} from './simulator';
 export {
   reportCheck,
   type ReportCheckInput,
@@ -107,4 +107,4 @@ export {
   type ReportAccountInput,
   type ReportPaymentInput,
   type ReportPersonalDetails,
-} from './report-check.js';
+} from './report-check';

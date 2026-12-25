@@ -10,9 +10,9 @@
  *      = 0.7 if n = 2
  *      = max(0, 0.7 − 0.15·(n − 2)) if n ≥ 3   // 0.55 at 3, 0.40 at 4, …
  */
-import { daysBetween } from './dates.js';
-import type { EngineRules } from './rules.js';
-import type { EnquiryInput, TraceEntry } from './types.js';
+import { daysBetween } from './dates';
+import type { EngineRules } from './rules';
+import type { EnquiryInput, TraceEntry } from './types';
 
 export interface EnquiriesResult {
   /** 0..1. Never excluded — an empty enquiry list is a perfect score. */

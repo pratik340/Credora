@@ -6,11 +6,11 @@
  * deliberately.
  */
 import { describe, expect, it } from 'vitest';
-import { analyzeProfile } from './profile.js';
-import { actionPlan } from './actions.js';
-import { simulateUtilization } from './simulator.js';
-import { DEFAULT_RULES, ENGINE_VERSION } from './rules.js';
-import type { AccountInput, EnquiryInput, PaymentInput } from './types.js';
+import { analyzeProfile } from './profile';
+import { actionPlan } from './actions';
+import { simulateUtilization } from './simulator';
+import { DEFAULT_RULES, ENGINE_VERSION } from './rules';
+import type { AccountInput, EnquiryInput, PaymentInput } from './types';
 
 const AS_OF = '2026-12-21';
 

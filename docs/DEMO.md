@@ -36,6 +36,30 @@ Rules for `DEMO_PASSWORD`:
   seeded demo identity carries a placeholder hash and no verified email — it
   cannot be signed into, exactly as before this feature existed.
 
+## Mail configuration for the demo login
+
+The demo account signs in through the **ordinary login page** — it is a real
+login, not a bypass. On every sign-in attempt the auth context builds its
+mail adapter **eagerly**, and anywhere other than explicit development mode
+(`NODE_ENV=development`) it **fails closed**: with no provider configured,
+sign-in errors out even though the demo login itself never sends an email.
+So a demo served from a non-development build needs a provider configured:
+
+```bash
+export MAIL_PROVIDER='resend'
+export RESEND_API_KEY='re_XXXXXXXXXXXXXXXXXXXXXXXX'   # placeholder — not a real key
+export EMAIL_FROM='Credora <no-reply@credora.example>'
+```
+
+`RESEND_API_KEY` above is a **placeholder** — Resend keys look like `re_…`,
+and the demo never dispatches real mail (the demo email is marked verified by
+the seeder, and sign-in sends nothing). Under `npm run dev`
+(`NODE_ENV=development`) the console adapter is selected instead, so none of
+these variables are required there, and any fallback registration's
+verification link is printed to the dev server's terminal output. Never
+commit a real `RESEND_API_KEY` — keep it in the environment, not this file or
+any config.
+
 ## Seed, migrate, start
 
 ```bash

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES } from './rules.js';
-import { paymentHistory } from './payment-history.js';
-import type { AccountInput, PaymentInput } from './types.js';
+import { DEFAULT_RULES } from './rules';
+import { paymentHistory } from './payment-history';
+import type { AccountInput, PaymentInput } from './types';
 
 const AS_OF = '2026-12-21';
 const rules = DEFAULT_RULES;

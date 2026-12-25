@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePaise, rupeesToPaise, serializePaise } from './index.js';
+import { parsePaise, rupeesToPaise, serializePaise } from './index';
 
 describe('money serialization contract (blueprint §7)', () => {
   it('round-trips BigInt paise through the string boundary exactly', () => {

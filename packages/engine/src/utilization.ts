@@ -15,9 +15,9 @@
  * >90% MAXED. A balance above limit is allowed and lands in MAXED.
  * Term loans never appear here — they contribute via EMI burden, not ratio.
  */
-import { safeRatio } from './safe-ratio.js';
-import type { EngineRules } from './rules.js';
-import type { AccountInput, TraceEntry } from './types.js';
+import { safeRatio } from './safe-ratio';
+import type { EngineRules } from './rules';
+import type { AccountInput, TraceEntry } from './types';
 
 export type UtilizationBand = 'NONE' | 'LOW' | 'MODERATE' | 'HIGH' | 'MAXED';
 
