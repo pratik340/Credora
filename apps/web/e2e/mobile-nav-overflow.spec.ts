@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /**
  * Mobile navigation overflow regression (Phase 7).
@@ -17,6 +17,14 @@ import { expect, test, type Page } from '@playwright/test';
  * - at desktop width the nav must still fit on ONE row (nav scrollWidth
  *   within its own client box), preserving the pre-fix desktop layout.
  *
+ * Authentication: every test starts from the session saved by the `setup`
+ * project (e2e/auth.setup.ts) — one real form sign-in for the whole suite.
+ * The suite must NOT sign in per test: the login rate limiter allows
+ * 5 attempts per 15 minutes per IP and consumes budget on every attempt,
+ * so six serial per-test sign-ins were deterministically rejected in CI.
+ * Each test still asserts the authenticated shell renders, so a dead
+ * session fails loudly rather than passing trivially.
+ *
  * Infrastructure reuses the existing fail-closed E2E path unchanged: the
  * playwright.config.ts webServer gates, migrates, and seeds the designated
  * DISPOSABLE database (E2E_DATABASE_URL — no fallback to DATABASE_URL) and
@@ -24,9 +32,6 @@ import { expect, test, type Page } from '@playwright/test';
  * e2e/fixtures/create-verified-user.ts. No new dependencies, no external
  * services.
  */
-
-const EMAIL = 'e2e-smoke@credora.test';
-const PASSWORD = 'Smoke-Test-1';
 
 /** All authenticated nav links (AppNav.tsx NAV_LINKS + the session control). */
 const NAV_LINK_LABELS = [
@@ -47,16 +52,14 @@ const VIEWPORTS = [
   { width: 1440, height: 900 },
 ] as const;
 
-/** Sign in through the real form and land on the authenticated app. */
-async function signIn(page: Page): Promise<void> {
-  await page.goto('/login');
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
-  await page.locator('#email').fill(EMAIL);
-  await page.locator('#password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL('**/');
+/**
+ * Enter the authenticated app via the saved session and prove it is live:
+ * the nav must render. Returns the nav for the caller's assertions.
+ */
+async function openAuthenticated(page: Page): Promise<Locator> {
   await page.goto('/dashboard');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  return page.getByRole('navigation', { name: 'Main' });
 }
 
 /** The page must not scroll horizontally. Returns the measured numbers so a failure names them. */
@@ -75,13 +78,10 @@ async function expectNoHorizontalOverflow(page: Page): Promise<{ scrollWidth: nu
 for (const { width, height } of VIEWPORTS) {
   test(`authenticated nav has no horizontal overflow at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await signIn(page);
+    const nav = await openAuthenticated(page);
 
     // The page itself must never scroll horizontally.
     await expectNoHorizontalOverflow(page);
-
-    const nav = page.getByRole('navigation', { name: 'Main' });
-    await expect(nav).toBeVisible();
 
     // Every nav link must be visible with a usable (nonzero) box.
     for (const label of NAV_LINK_LABELS) {
@@ -119,9 +119,8 @@ for (const { width, height } of VIEWPORTS) {
 
 test('nav link is usable at 375px: clicking Progress navigates and moves aria-current', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await signIn(page);
+  const nav = await openAuthenticated(page);
 
-  const nav = page.getByRole('navigation', { name: 'Main' });
   await nav.getByRole('link', { name: 'Progress' }).click();
   await page.waitForURL('**/progress');
 
