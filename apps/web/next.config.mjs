@@ -10,6 +10,20 @@ const nextConfig = {
   // build. (The `eslint` key is obsolete in Next 16 with `next lint` removed,
   // but an explicit build-time lint pass was never wanted here.)
   typescript: { ignoreBuildErrors: false },
+  // Reverse-proxy accommodation: behind the Obvious hosting proxy the browser
+  // Origin differs from the proxy-forwarded x-forwarded-host, and Next aborts
+  // every Server Action unless the Origin is explicitly trusted. Hosts come
+  // from SERVER_ACTION_ALLOWED_ORIGINS (comma-separated); empty by default, so
+  // plain deployments keep strict same-origin checking.
+  experimental: {
+    serverActions: {
+      allowedOrigins: process.env.SERVER_ACTION_ALLOWED_ORIGINS
+        ? process.env.SERVER_ACTION_ALLOWED_ORIGINS.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [],
+    },
+  },
   // Next 16: moved out of experimental.serverComponentsExternalPackages.
   // @node-rs/argon2 ships a native .node binary — keep it out of the server
   // bundle and load it as a server-side require.
