@@ -10,8 +10,9 @@
  *   at wiring time, so an unconfigured production deploy fails loudly at the
  *   auth boundary instead of showing a fake "check your inbox" success.
  */
-import { ConsoleMailSender, MailDeliveryError, type MailSender } from './mail-sender';
+import { ConsoleMailSender, MailDeliveryError, type MailSender, type OutgoingMail } from './mail-sender';
 import { ResendMailSender } from './resend-mail-sender';
+import { devMailbox } from './dev-mailbox';
 
 /** The subset of process.env the selection reads — injectable for tests. */
 export interface MailEnv {
@@ -21,9 +22,27 @@ export interface MailEnv {
   EMAIL_FROM?: string;
 }
 
+/**
+ * Dev adapter with capture: exact ConsoleMailSender behavior (console output
+ * unchanged, so its redaction tests keep passing) plus a mirror into the
+ * in-memory dev mailbox for the authenticated retrieval route. The subclass
+ * is intentional — mail-provider.test.ts asserts dev selection stays a
+ * ConsoleMailSender instance.
+ */
+class DevCaptureMailSender extends ConsoleMailSender {
+  override async send(mail: OutgoingMail): Promise<void> {
+    devMailbox.capture(mail);
+    await super.send(mail);
+  }
+}
+
 export function mailSenderFromEnv(env: MailEnv): MailSender {
   if (env.NODE_ENV === 'development') {
-    return new ConsoleMailSender();
+    // Extends ConsoleMailSender (keeps the tested dev selection and console
+    // workflow) while mirroring every send into the in-memory dev mailbox so
+    // the token-bearing link can be retrieved through the authenticated
+    // /api/dev-mailbox route instead of only the server console.
+    return new DevCaptureMailSender();
   }
   switch (env.MAIL_PROVIDER) {
     case 'resend':
